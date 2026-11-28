@@ -314,15 +314,15 @@ function openDanbooruProxyModal(returnQuery = '') {
   const current = state.settings.danbooruProxy || '';
   const body = `
     <div class="field">
-      <label for="danbooruProxyInput">CORS 代理 URL 模板（可选）</label>
+      <label for="danbooruProxyInput">CORS 代理 URL 模板（Danbooru / Safebooru）</label>
       <input id="danbooruProxyInput" type="text" value="${esc(current)}" placeholder="https://your-proxy.example/?url={url}" autofocus>
-      <div class="hint">把 <code>{url}</code> 放在模板中，会替换为 URL 编码后的 Danbooru API 地址。留空则使用直连和内置备用代理。</div>
+      <div class="hint">把 <code>{url}</code> 放在模板中，会替换为 URL 编码后的 API 地址。留空则使用直连和内置备用代理；手机或 GitHub Pages 建议填写自己的代理。</div>
     </div>
-    <div class="notice">${icon('info')}<span>推荐直接运行项目里的 start.bat，它会通过本机只读代理访问 Danbooru 并自动打开页面。只有本地代理也不可用时，才需要在这里填写你自有的 CORS 代理；代理需把请求原样转发并返回 JSON。</span></div>
+    <div class="notice">${icon('info')}<span>本地使用推荐运行 start.bat；GitHub Pages 和手机端没有本地代理，必须依赖可访问的 CORS 代理。代理需把请求原样转发并返回 JSON。</span></div>
   `;
   const modal = openModal({
-    title: 'Danbooru 网络设置',
-    subtitle: '请求失败时配置 CORS 代理',
+    title: '图源网络设置',
+    subtitle: '配置 Danbooru / Safebooru CORS 代理',
     titleIcon: 'sliders',
     size: 'modal-sm',
     body,

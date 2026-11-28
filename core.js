@@ -11,6 +11,7 @@ const DANBOORU_PROXIES = [
   url => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(url)}`,
   url => `https://corsproxy.io/?url=${encodeURIComponent(url)}`
 ];
+const SAFEBOORU_PROXIES = DANBOORU_PROXIES;
 const CAT_COLORS = ['#101010', '#3a3a3a', '#595959', '#787878', '#969696', '#b3b3b3', '#2a2a2a', '#6a6a6a'];
 
 let loadNotice = '';
@@ -929,16 +930,57 @@ function localServiceUrl(path) {
   if (/^https?:$/.test(location.protocol) && location.port === '8765') return `/api${path}`;
   return `http://127.0.0.1:8765/api${path}`;
 }
+function buildSafebooruApiUrl(tag, limit = 100) {
+  const url = new URL('/index.php', SAFEBOORU_BASE);
+  url.searchParams.set('page', 'dapi');
+  url.searchParams.set('s', 'post');
+  url.searchParams.set('q', 'index');
+  url.searchParams.set('json', '1');
+  url.searchParams.set('tags', normalizeTag(tag).replace(/\s+/g, '_'));
+  url.searchParams.set('limit', String(clamp(Number(limit) || 100, 1, 100)));
+  return url.toString();
+}
 async function fetchSafebooruPosts(tag, limit = 100) {
   const safeTag = normalizeTag(tag).replace(/\s+/g, '_');
   if (!safeTag) return [];
-  const url = new URL(localServiceUrl('/safebooru/posts'), location.href);
-  url.searchParams.set('tags', safeTag);
-  url.searchParams.set('limit', String(clamp(Number(limit) || 100, 1, 100)));
-  const response = await fetchWithTimeout(url.toString(), 32000);
-  if (!response.ok) throw new Error(`Safebooru 备用图源 HTTP ${response.status}`);
-  const data = await response.json();
-  return Array.isArray(data) ? data : [];
+  const max = clamp(Number(limit) || 100, 1, 100);
+  const directUrl = buildSafebooruApiUrl(safeTag, max);
+  const customProxy = String(state.settings?.danbooruProxy || '').trim();
+  const isLocalPage = /^https?:$/.test(location.protocol) && location.port === '8765';
+  const attempts = [];
+  if (isLocalPage) {
+    const localUrl = new URL(localServiceUrl('/safebooru/posts'), location.href);
+    localUrl.searchParams.set('tags', safeTag);
+    localUrl.searchParams.set('limit', String(max));
+    attempts.push({ label: '本地 Safebooru 代理', url: localUrl.toString(), timeout: 28000 });
+  } else if (location.protocol === 'file:') {
+    const localUrl = new URL(`http://127.0.0.1:8765/api/safebooru/posts`);
+    localUrl.searchParams.set('tags', safeTag);
+    localUrl.searchParams.set('limit', String(max));
+    attempts.push({ label: '本地 Safebooru 代理', url: localUrl.toString(), timeout: 5000 });
+  }
+  if (customProxy) attempts.push({ label: '自定义代理', url: applyProxyTemplate(customProxy, directUrl), timeout: 18000 });
+  attempts.push({ label: '直连', url: directUrl, timeout: 12000 });
+  if (!customProxy) {
+    SAFEBOORU_PROXIES.forEach((makeUrl, index) => {
+      attempts.push({ label: `备用代理 ${index + 1}`, url: makeUrl(directUrl), timeout: 12000 });
+    });
+  }
+  let lastError = null;
+  for (const attempt of attempts) {
+    try {
+      const response = await fetchWithTimeout(attempt.url, attempt.timeout);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const text = (await response.text()).trim();
+      if (!text) return [];
+      const data = JSON.parse(text);
+      if (!Array.isArray(data)) throw new Error('返回内容不是 Safebooru JSON 数组');
+      return data;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw new Error(`Safebooru 备用图源请求失败：${lastError?.message || '网络错误'}。GitHub Pages 需要可访问的 CORS 代理，可在「网络设置」填写你自己的代理。`);
 }
 function worksFromSafebooruPosts(posts) {
   return uniqueBy((Array.isArray(posts) ? posts : []).map(post => {
