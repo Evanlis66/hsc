@@ -9,6 +9,7 @@ function openSearchModal(query = '') {
   let searchQuery = String(query || '').trim();
   let importFolderId = ui.folderId && !['all', 'uncategorized'].includes(ui.folderId) ? ui.folderId : '';
   let results = [];
+  let resultsSource = 'danbooru';
   let loading = false;
   let errorMessage = '';
   let searched = false;
@@ -146,15 +147,22 @@ function openSearchModal(query = '') {
       const existing = findArtistByTag(rawTag);
       const postCount = Number(tag.post_count) || 0;
       const initial = (displayTag || '?').trim().charAt(0).toUpperCase();
+      const isSafebooru = (tag.source || resultsSource) === 'safebooru';
+      const metaText = isSafebooru
+        ? `${formatNumber(postCount)} 投稿 · Safebooru 标签`
+        : (postCount > 0 ? `${formatNumber(postCount)} 投稿 · Danbooru Artist` : 'Danbooru 标签 · 来自作品样本');
+      const tagPageUrl = isSafebooru
+        ? `https://safebooru.org/index.php?page=post&s=list&tags=${encodeURIComponent(rawTag)}`
+        : danbooruTagUrl(rawTag);
       return `<div class="search-result">
         <div class="search-thumb tag-avatar">${esc(initial)}</div>
         <div class="search-info">
           <div class="search-name" title="${esc(displayTag)}">${esc(displayTag)}</div>
           ${rawTag !== displayTag ? `<div class="search-tag">${esc(rawTag)}</div>` : ''}
-          <div class="search-meta">${formatNumber(postCount)} 投稿 · Danbooru Artist</div>
+          <div class="search-meta">${metaText}</div>
         </div>
         <div class="search-actions">
-          <a class="icon-btn" href="${esc(danbooruTagUrl(rawTag))}" target="_blank" rel="noopener noreferrer" title="打开 Danbooru 作品页" aria-label="打开 Danbooru 作品页">${icon('external')}</a>
+          <a class="icon-btn" href="${esc(tagPageUrl)}" target="_blank" rel="noopener noreferrer" title="打开作品页" aria-label="打开作品页">${icon('external')}</a>
           ${existing
             ? `<button class="btn btn-ghost" type="button" data-search-open="${esc(existing.id)}">打开</button>`
             : `<button class="btn btn-soft" type="button" data-search-import="${esc(rawTag)}" data-post-count="${postCount}">${icon('download')} 导入</button>`}
@@ -164,7 +172,9 @@ function openSearchModal(query = '') {
 
     const exact = normalized && results.some(tag => tagKey(tag.name) === tagKey(normalized));
     const direct = normalized && !exact ? renderDirect(normalized) : '';
-    const hint = rows ? `<div class="hint" style="padding:2px 6px 7px">Danbooru 找到 ${results.length} 个 Artist 标签</div>` : '';
+    const hint = rows
+      ? `<div class="hint" style="padding:2px 6px 7px">${resultsSource === 'safebooru' ? 'Danbooru 不可用，已自动改用 Safebooru 备用图源' : 'Danbooru 找到 Artist 标签'} · ${results.length} 个</div>`
+      : '';
     const empty = !rows && !direct
       ? renderState('search', '没有找到画师标签', '换一个关键词，或直接添加标签后手动抓取作品。')
       : '';
@@ -249,9 +259,10 @@ function openSearchModal(query = '') {
     setSearchBusy(true);
     renderResults();
     try {
-      const list = await searchDanbooruArtistTags(q, 24);
+      const found = await searchArtistTags(q, 24);
       if (seq !== requestSeq) return;
-      results = list;
+      results = found.list;
+      resultsSource = found.source;
       loading = false;
       setSearchBusy(false);
       renderResults();

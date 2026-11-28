@@ -7,6 +7,7 @@ const EXPORT_APP = 'NAI Artist Prompt Studio';
 const DANBOORU_BASE = 'https://danbooru.donmai.us';
 const SAFEBOORU_BASE = 'https://safebooru.org';
 const DANBOORU_PROXIES = [
+  url => `https://cors.tools/${url}`,
   url => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
   url => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(url)}`,
   url => `https://corsproxy.io/?url=${encodeURIComponent(url)}`
@@ -851,7 +852,7 @@ async function fetchDanbooruJson(path, params = {}) {
   attempts.push({ label: '直连', url: apiUrl, timeout: 12000 });
   if (!customProxy) {
     DANBOORU_PROXIES.forEach((makeUrl, index) => {
-      attempts.push({ label: `备用代理 ${index + 1}`, url: makeUrl(apiUrl), timeout: 12000 });
+      attempts.push({ label: `备用代理 ${index + 1}`, url: makeUrl(apiUrl), timeout: index === 0 ? 20000 : 12000 });
     });
   }
   let lastError = null;
@@ -874,9 +875,35 @@ function filterArtistTags(data, limit = 50) {
     .sort((a, b) => Number(b.post_count) - Number(a.post_count))
     .slice(0, limit);
 }
+async function searchDanbooruTagsViaPosts(query, limit = 24) {
+  const q = normalizeTag(query).replace(/\s+/g, '_');
+  if (!q) return [];
+  const apiUrl = buildDanbooruUrl('/posts.json', { tags: q, limit: '20' });
+  const response = await fetchWithTimeout(apiUrl, 8000);
+  if (!response.ok) throw new Error(`Danbooru HTTP ${response.status}`);
+  const posts = await response.json();
+  if (!Array.isArray(posts) || !posts.length) return [];
+  const counts = new Map();
+  for (const post of posts) {
+    String(post?.tag_string_artist || '').split(/\s+/).filter(Boolean).forEach(tag => {
+      counts.set(tag, (counts.get(tag) || 0) + 1);
+    });
+  }
+  const list = Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => ({ name, post_count: 0, sample_count: count, category: 1, source: 'danbooru' }));
+  if (!list.some(item => item.name.toLowerCase() === q.toLowerCase())) {
+    list.unshift({ name: q, post_count: 0, sample_count: 0, category: 1, source: 'danbooru' });
+  }
+  return list.slice(0, clamp(Number(limit) || 24, 1, 50));
+}
 async function searchDanbooruArtistTags(query, limit = 24) {
   const q = normalizeTag(query).replace(/\s+/g, '_');
   if (!q) return [];
+  try {
+    const viaPosts = await searchDanbooruTagsViaPosts(query, limit);
+    if (viaPosts.length) return viaPosts;
+  } catch (err) { /* 直连不可用时继续走代理标签接口 */ }
   const max = clamp(Number(limit) || 24, 1, 50);
   const base = { 'search[category]': '1', 'search[order]': 'count' };
 
@@ -963,7 +990,7 @@ async function fetchSafebooruPosts(tag, limit = 100) {
   attempts.push({ label: '直连', url: directUrl, timeout: 12000 });
   if (!customProxy) {
     SAFEBOORU_PROXIES.forEach((makeUrl, index) => {
-      attempts.push({ label: `备用代理 ${index + 1}`, url: makeUrl(directUrl), timeout: 12000 });
+      attempts.push({ label: `备用代理 ${index + 1}`, url: makeUrl(directUrl), timeout: index === 0 ? 20000 : 12000 });
     });
   }
   let lastError = null;
@@ -981,6 +1008,76 @@ async function fetchSafebooruPosts(tag, limit = 100) {
     }
   }
   throw new Error(`Safebooru 备用图源请求失败：${lastError?.message || '网络错误'}。GitHub Pages 需要可访问的 CORS 代理，可在「网络设置」填写你自己的代理。`);
+}
+function buildSafebooruAutocompleteUrl(query) {
+  const url = new URL('/autocomplete.php', SAFEBOORU_BASE);
+  url.searchParams.set('q', normalizeTag(query));
+  return url.toString();
+}
+async function fetchSafebooruTagOptions(query) {
+  const q = normalizeTag(query);
+  if (!q) return [];
+  const directUrl = buildSafebooruAutocompleteUrl(q);
+  const customProxy = String(state.settings?.danbooruProxy || '').trim();
+  const isLocalPage = /^https?:$/.test(location.protocol) && location.port === '8765';
+  const attempts = [];
+  if (isLocalPage) {
+    attempts.push({ url: `/api/safebooru/autocomplete?q=${encodeURIComponent(q)}`, timeout: 15000 });
+  }
+  if (customProxy) attempts.push({ url: applyProxyTemplate(customProxy, directUrl), timeout: 18000 });
+  attempts.push({ url: directUrl, timeout: 10000 });
+  if (!customProxy) {
+    SAFEBOORU_PROXIES.forEach((makeUrl, index) => {
+      attempts.push({ url: makeUrl(directUrl), timeout: index === 0 ? 20000 : 12000 });
+    });
+  }
+  let lastError = null;
+  for (const attempt of attempts) {
+    try {
+      const response = await fetchWithTimeout(attempt.url, attempt.timeout);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!Array.isArray(data)) throw new Error('返回内容不是标签数组');
+      return data;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw new Error(`Safebooru 标签搜索失败：${lastError?.message || '网络错误'}`);
+}
+async function searchSafebooruTags(query, limit = 24) {
+  const data = await fetchSafebooruTagOptions(query);
+  const max = clamp(Number(limit) || 24, 1, 50);
+  return data.map(item => {
+    const label = String(item?.label || '');
+    const countMatch = label.match(/\((\d+)\)\s*$/);
+    const name = String(item?.value || label.replace(/\s*\(\d+\)\s*$/, '')).trim();
+    return {
+      name,
+      post_count: countMatch ? Number(countMatch[1]) : 0,
+      category: 1,
+      source: 'safebooru'
+    };
+  }).filter(tag => tag.name).slice(0, max);
+}
+async function searchArtistTags(query, limit = 24) {
+  const danbooruTask = searchDanbooruArtistTags(query, limit)
+    .then(list => ({ list, source: 'danbooru' }))
+    .catch(() => ({ list: [], source: 'danbooru' }));
+  const safebooruTask = searchSafebooruTags(query, limit)
+    .then(list => ({ list, source: 'safebooru' }))
+    .catch(() => ({ list: [], source: 'safebooru' }));
+  const fastDanbooru = await Promise.race([
+    danbooruTask,
+    new Promise(resolve => setTimeout(() => resolve({ list: [], source: 'danbooru', timeout: true }), 7000))
+  ]);
+  if (fastDanbooru.list.length) return fastDanbooru;
+  const fallback = await Promise.race([
+    safebooruTask,
+    new Promise(resolve => setTimeout(() => resolve({ list: [], source: 'none' }), 18000))
+  ]);
+  if (fallback.list.length) return fallback;
+  return fastDanbooru.timeout ? { list: [], source: 'safebooru' } : fallback;
 }
 function worksFromSafebooruPosts(posts) {
   return uniqueBy((Array.isArray(posts) ? posts : []).map(post => {
@@ -1045,7 +1142,10 @@ async function fetchArtistImageWorks(tag, limit = 100) {
   let danbooruError = null;
   let danbooruPosts = [];
   try {
-    danbooruPosts = await fetchDanbooruPosts(safeTag, Math.min(30, max));
+    danbooruPosts = await Promise.race([
+      fetchDanbooruPosts(safeTag, Math.min(30, max)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Danbooru 请求超时，改用备用图源')), 9000))
+    ]);
   } catch (err) {
     danbooruError = err;
   }

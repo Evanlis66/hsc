@@ -35,6 +35,7 @@ start "" "http://127.0.0.1:8765/"
 echo.
 echo Local Danbooru proxy is running in the "NAI Danbooru Server" window.
 echo If the browser did not open, visit: http://127.0.0.1:8765/
+echo Phone on the same Wi-Fi: use the LAN URL printed in the server window, port 8765.
 echo Keep that server window open while using the app.
 timeout /t 4 /nobreak >nul
 exit /b 0
