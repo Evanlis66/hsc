@@ -147,13 +147,19 @@ function openSearchModal(query = '') {
       const existing = findArtistByTag(rawTag);
       const postCount = Number(tag.post_count) || 0;
       const initial = (displayTag || '?').trim().charAt(0).toUpperCase();
-      const isSafebooru = (tag.source || resultsSource) === 'safebooru';
-      const metaText = isSafebooru
-        ? `${formatNumber(postCount)} 投稿 · Safebooru 标签`
-        : (postCount > 0 ? `${formatNumber(postCount)} 投稿 · Danbooru Artist` : 'Danbooru 标签 · 来自作品样本');
-      const tagPageUrl = isSafebooru
-        ? `https://safebooru.org/index.php?page=post&s=list&tags=${encodeURIComponent(rawTag)}`
-        : danbooruTagUrl(rawTag);
+      const source = tag.source || resultsSource;
+      const isSafebooru = source === 'safebooru';
+      const isMoebooru = source === 'moebooru';
+      const metaText = isMoebooru
+        ? `${formatNumber(postCount)} 投稿 · ${esc(tag.siteName || '备用图源')} 标签`
+        : isSafebooru
+          ? `${formatNumber(postCount)} 投稿 · Safebooru 标签`
+          : (postCount > 0 ? `${formatNumber(postCount)} 投稿 · Danbooru Artist` : 'Danbooru 标签 · 来自作品样本');
+      const tagPageUrl = isMoebooru
+        ? `${tag.siteBase || 'https://yande.re'}/post?tags=${encodeURIComponent(rawTag)}`
+        : isSafebooru
+          ? `https://safebooru.org/index.php?page=post&s=list&tags=${encodeURIComponent(rawTag)}`
+          : danbooruTagUrl(rawTag);
       return `<div class="search-result">
         <div class="search-thumb tag-avatar">${esc(initial)}</div>
         <div class="search-info">
@@ -173,7 +179,7 @@ function openSearchModal(query = '') {
     const exact = normalized && results.some(tag => tagKey(tag.name) === tagKey(normalized));
     const direct = normalized && !exact ? renderDirect(normalized) : '';
     const hint = rows
-      ? `<div class="hint" style="padding:2px 6px 7px">${resultsSource === 'safebooru' ? 'Danbooru 不可用，已自动改用 Safebooru 备用图源' : 'Danbooru 找到 Artist 标签'} · ${results.length} 个</div>`
+      ? `<div class="hint" style="padding:2px 6px 7px">${resultsSource === 'safebooru' ? 'Danbooru 不可用，已自动改用 Safebooru 备用图源' : resultsSource === 'moebooru' ? 'Danbooru 与 Safebooru 均不可用，已改用第三级备用图源' : 'Danbooru 找到 Artist 标签'} · ${results.length} 个</div>`
       : '';
     const empty = !rows && !direct
       ? renderState('search', '没有找到画师标签', '换一个关键词，或直接添加标签后手动抓取作品。')
@@ -229,11 +235,15 @@ function openSearchModal(query = '') {
     renderAll();
     renderResults();
     if (works.length) {
-      const sourceLabel = result.imageSource === 'safebooru' ? 'Safebooru 备用图片' : 'Danbooru 作品';
-      const warning = result.imageLoadable ? '' : '（Danbooru 图片可能被网络拦截）';
+      const sourceLabel = result.imageSource === 'safebooru'
+        ? 'Safebooru 备用图片'
+        : result.imageSource === 'moebooru'
+          ? '第三级备用图源图片'
+          : 'Danbooru 作品';
+      const warning = result.imageLoadable ? '' : '（图片可能被网络拦截）';
       toast(`已添加「${tag}」，导入 ${works.length} 张${sourceLabel}${warning}`, result.imageLoadable ? 'success' : 'info', 4400);
-    } else if (result.danbooruError || result.safebooruError) {
-      const reason = result.danbooruError?.message || result.safebooruError?.message || '网络错误';
+    } else if (result.danbooruError || result.safebooruError || result.moebooruError) {
+      const reason = result.danbooruError?.message || result.safebooruError?.message || result.moebooruError?.message || '网络错误';
       toast(`已添加「${tag}」，但图片抓取失败：${reason}`, 'error', 5200);
     } else {
       toast(`已添加「${tag}」，但没有找到可用图片`, 'info', 3800);

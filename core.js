@@ -13,6 +13,11 @@ const DANBOORU_PROXIES = [
   url => `https://corsproxy.io/?url=${encodeURIComponent(url)}`
 ];
 const SAFEBOORU_PROXIES = DANBOORU_PROXIES;
+/* 第三级备用图源：moebooru 系站点，接口与 Danbooru 类似且不拦截公共代理 */
+const MOEBOORU_SITES = [
+  { key: 'yande', name: 'yande.re', base: 'https://yande.re' },
+  { key: 'konachan', name: 'Konachan', base: 'https://konachan.net' }
+];
 const CAT_COLORS = ['#101010', '#3a3a3a', '#595959', '#787878', '#969696', '#b3b3b3', '#2a2a2a', '#6a6a6a'];
 
 let loadNotice = '';
@@ -1060,6 +1065,94 @@ async function searchSafebooruTags(query, limit = 24) {
     };
   }).filter(tag => tag.name).slice(0, max);
 }
+function buildMoebooruUrl(site, path, params = {}) {
+  const url = new URL(path, site.base);
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
+  }
+  return url.toString();
+}
+async function fetchMoebooruJson(site, path, params = {}) {
+  const apiUrl = buildMoebooruUrl(site, path, params);
+  const customProxy = String(state.settings?.danbooruProxy || '').trim();
+  const attempts = [];
+  if (customProxy) attempts.push({ label: '自定义代理', url: applyProxyTemplate(customProxy, apiUrl), timeout: 18000 });
+  attempts.push({ label: '直连', url: apiUrl, timeout: 10000 });
+  if (!customProxy) {
+    DANBOORU_PROXIES.forEach((makeUrl, index) => {
+      attempts.push({ label: `备用代理 ${index + 1}`, url: makeUrl(apiUrl), timeout: index === 0 ? 20000 : 12000 });
+    });
+  }
+  let lastError = null;
+  for (const attempt of attempts) {
+    try {
+      const response = await fetchWithTimeout(attempt.url, attempt.timeout);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!Array.isArray(data)) throw new Error('返回内容不是 JSON 数组');
+      return data;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw new Error(`${site.name} 请求失败：${lastError?.message || '网络错误'}`);
+}
+async function searchMoebooruTags(query, limit = 24) {
+  const q = normalizeTag(query).replace(/\s+/g, '_');
+  if (!q) return [];
+  const max = clamp(Number(limit) || 24, 1, 50);
+  const lists = await Promise.all(MOEBOORU_SITES.map(site =>
+    fetchMoebooruJson(site, '/tag.json', { name: q, limit: '20' })
+      .then(data => (Array.isArray(data) ? data : [])
+        .filter(tag => tag && Number(tag.type) === 1 && Number(tag.count) > 0)
+        .map(tag => ({
+          name: String(tag.name || ''),
+          post_count: Number(tag.count) || 0,
+          category: 1,
+          source: 'moebooru',
+          siteKey: site.key,
+          siteName: site.name,
+          siteBase: site.base
+        })))
+      .catch(() => [])
+  ));
+  return uniqueBy(lists.flat(), tag => tagKey(tag.name)).slice(0, max);
+}
+function worksFromMoebooruPosts(posts, site) {
+  return uniqueBy((Array.isArray(posts) ? posts : []).map(post => {
+    if (!post) return null;
+    if (post.rating && String(post.rating).toLowerCase() !== 's') return null;
+    const ext = String(post.file_ext || '').toLowerCase();
+    if (ext && !['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) return null;
+    const full = post.file_url || post.jpeg_url || post.sample_url || '';
+    const thumb = post.sample_url || post.preview_url || full;
+    const work = makeRemoteWork(
+      full,
+      thumb,
+      post.id ? `${site.name} #${post.id}` : `${site.name} 图片`,
+      site.key,
+      site.key
+    );
+    if (work) work.grid = post.preview_url || work.thumb;
+    return work;
+  }).filter(Boolean), work => work.full);
+}
+async function fetchMoebooruPosts(tag, limit = 100) {
+  const safeTag = normalizeTag(tag).replace(/\s+/g, '_');
+  if (!safeTag) return { works: [], error: null };
+  const max = clamp(Number(limit) || 100, 1, 100);
+  let lastError = null;
+  const lists = await Promise.all(MOEBOORU_SITES.map(site =>
+    fetchMoebooruJson(site, '/post.json', { tags: `${safeTag} rating:s`, limit: String(max) })
+      .then(posts => worksFromMoebooruPosts(posts, site))
+      .catch(err => {
+        lastError = err;
+        return [];
+      })
+  ));
+  const works = uniqueBy(lists.flat(), work => work.full);
+  return { works, error: works.length ? null : lastError };
+}
 async function searchArtistTags(query, limit = 24) {
   const danbooruTask = searchDanbooruArtistTags(query, limit)
     .then(list => ({ list, source: 'danbooru' }))
@@ -1077,6 +1170,8 @@ async function searchArtistTags(query, limit = 24) {
     new Promise(resolve => setTimeout(() => resolve({ list: [], source: 'none' }), 18000))
   ]);
   if (fallback.list.length) return fallback;
+  const moebooruList = await searchMoebooruTags(query, limit).catch(() => []);
+  if (moebooruList.length) return { list: moebooruList, source: 'moebooru' };
   return fastDanbooru.timeout ? { list: [], source: 'safebooru' } : fallback;
 }
 function worksFromSafebooruPosts(posts) {
@@ -1104,6 +1199,13 @@ function isDanbooruImageUrl(url) {
 function isSafebooruImageUrl(url) {
   try {
     return /(^|\.)safebooru\.org$/i.test(new URL(url).hostname);
+  } catch (err) {
+    return false;
+  }
+}
+function isMoebooruImageUrl(url) {
+  try {
+    return /(^|\.)(yande\.re|konachan\.net|konachan\.com)$/i.test(new URL(url).hostname);
   } catch (err) {
     return false;
   }
@@ -1170,8 +1272,26 @@ async function fetchArtistImageWorks(tag, limit = 100) {
       imageLoadable: true,
       danbooruWorks,
       safebooruWorks,
+      moebooruWorks: [],
       danbooruError,
-      safebooruError
+      safebooruError,
+      moebooruError: null
+    };
+  }
+  const moebooru = await fetchMoebooruPosts(safeTag, max);
+  const moebooruWorks = moebooru.works;
+  if (moebooruWorks.length) {
+    const loadable = await probeImage(moebooruWorks[0].thumb || moebooruWorks[0].full, 5000);
+    return {
+      works: moebooruWorks,
+      imageSource: 'moebooru',
+      imageLoadable: loadable,
+      danbooruWorks,
+      safebooruWorks,
+      moebooruWorks,
+      danbooruError,
+      safebooruError,
+      moebooruError: null
     };
   }
   return {
@@ -1180,8 +1300,10 @@ async function fetchArtistImageWorks(tag, limit = 100) {
     imageLoadable: false,
     danbooruWorks,
     safebooruWorks,
+    moebooruWorks,
     danbooruError,
-    safebooruError
+    safebooruError,
+    moebooruError: moebooru.error
   };
 }
 function safebooruUrl(artist) {

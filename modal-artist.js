@@ -255,7 +255,7 @@ function bindArtistDetail(modal, artist) {
       toast('正在抓取作品并检测可用图源…', 'info', 2200);
       fetchDanbooruWorksForArtist(artist).then(({ added, works, replaced, imageSource, imageLoadable }) => {
         if (added.length) {
-          const source = imageSource === 'safebooru' ? 'Safebooru 备用图片' : '作品';
+          const source = imageSource === 'safebooru' ? 'Safebooru 备用图片' : imageSource === 'moebooru' ? '第三级备用图源图片' : '作品';
           refresh(`已抓取 ${added.length} 张${source}${replaced ? `，替换 ${replaced} 张旧图` : ''}`);
         } else if (replaced) {
           refresh(`已替换 ${replaced} 张无法加载的 Danbooru 图片`);
@@ -328,11 +328,12 @@ async function fetchDanbooruWorksForArtist(artist, limit = 100) {
   const works = result.works;
   if (!works.length) return { ...result, added: [], replaced: 0 };
   let replaced = 0;
-  if (result.imageSource === 'safebooru') {
+  if (result.imageSource && result.imageSource !== 'danbooru') {
     const before = artist.works.length;
-    artist.works = artist.works.filter(work => work.kind !== 'danbooru' && work.kind !== 'safebooru');
+    const staleKinds = ['danbooru', 'safebooru', 'yande', 'konachan'];
+    artist.works = artist.works.filter(work => !staleKinds.includes(work.kind));
     replaced = before - artist.works.length;
-    artist.covers = artist.covers.filter(url => !isDanbooruImageUrl(url) && !isSafebooruImageUrl(url));
+    artist.covers = artist.covers.filter(url => !isDanbooruImageUrl(url) && !isSafebooruImageUrl(url) && !isMoebooruImageUrl(url));
   }
   const existing = new Set(artist.works.map(work => work.full));
   const added = works.filter(work => !existing.has(work.full));
@@ -567,7 +568,7 @@ function openAddWorksModal(artistId) {
       persist();
       closeModal();
       openArtistDetail(artist.id);
-      const source = imageSource === 'safebooru' ? 'Safebooru 备用图片' : '作品';
+      const source = imageSource === 'safebooru' ? 'Safebooru 备用图片' : imageSource === 'moebooru' ? '第三级备用图源图片' : '作品';
       toast(added.length
         ? `已抓取 ${added.length} 张${source}${replaced ? `，替换 ${replaced} 张旧图` : ''}`
         : (works.length ? '抓取到的作品已经在库里' : '没有找到可用图片'), added.length ? 'success' : 'info', 4200);
