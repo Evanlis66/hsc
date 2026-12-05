@@ -478,7 +478,6 @@ function openArtistEditor(id) {
       tag,
       slug,
       posts: 0,
-      categories: [],
       works,
       covers,
       coverIndex: 0,

@@ -169,14 +169,13 @@ function openStringEditor(id, preset = {}) {
       existing.name = name;
       existing.items = normalized;
       existing.content = content;
-      existing.categories = [];
       persist();
       closeModal();
       renderAll();
       toast('画师串已更新', 'success');
     } else {
       state.strings.push({
-        id: uid('s'), name, content, items: normalized, categories: [],
+        id: uid('s'), name, content, items: normalized,
         covers: [], coverSources: {}, coverIndex: 0, coverSource: '', favorite: false, locked: false, createdAt: Date.now()
       });
       persist();

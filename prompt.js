@@ -108,45 +108,6 @@ function promptModuleCardHTML(id, index, order) {
     ${extra}
   </section>`;
 }
-function promptYearPanelHTML() {
-  const draft = promptDraft();
-  const items = uniqueBy(parseStringItemsText(draft.string || ''), item => tagKey(item.tag));
-  const rules = new Map((draft.yearRules || []).map(rule => [tagKey(rule.tag), rule]));
-  const rows = items.map(item => {
-    const stored = state.artistYearLimits[tagKey(item.tag)] || {};
-    const rule = rules.get(tagKey(item.tag)) || {};
-    const from = Number.isFinite(Number(rule.from)) && rule.from !== null ? Number(rule.from) : (Number(stored.from) || '');
-    const to = Number.isFinite(Number(rule.to)) && rule.to !== null ? Number(rule.to) : (Number(stored.to) || '');
-    return `<div class="year-row">
-      <span class="year-tag" title="${esc(item.tag)}">${esc(item.tag)}</span>
-      <input type="number" placeholder="起始年" data-year-tag="${esc(item.tag)}" data-year-from value="${from}">
-      <span class="year-dash">—</span>
-      <input type="number" placeholder="结束年" data-year-tag="${esc(item.tag)}" data-year-to value="${to}">
-      <span class="year-source">${stored.source === 'ai' ? 'AI 建议' : stored.source === 'danbooru' ? 'Danbooru' : ''}</span>
-    </div>`;
-  }).join('');
-  return `<section class="prompt-year-panel ${draft.yearEnabled ? 'is-on' : ''}">
-    <div class="prompt-module-head">
-      <div class="prompt-module-title">
-        <span class="prompt-module-icon">${icon('clock')}</span>
-        <div><strong>年份限制</strong><small>仅筛选画师，不向最终提示词输出年份文本</small></div>
-      </div>
-      <label class="switch"><input type="checkbox" data-prompt-year-enable ${draft.yearEnabled ? 'checked' : ''}><span class="switch-track"></span></label>
-    </div>
-    ${draft.yearEnabled ? `
-      <div class="year-toolbar">
-        <button class="btn btn-soft btn-sm" type="button" data-prompt-year-action="auto">${icon('refresh')} 自动分析年份</button>
-        <button class="btn btn-ghost btn-sm" type="button" data-prompt-year-action="ai" ${aiConfigReady && aiConfigReady() ? '' : 'disabled'}>${icon('spark')} AI 建议</button>
-        <button class="btn btn-ghost btn-sm" type="button" data-prompt-year-action="clear">${icon('trash')} 清空年份</button>
-        <button class="btn btn-ghost btn-sm" type="button" data-prompt-year-action="snippet">${icon('download')} 存为年份方案</button>
-        <span class="hint">自动分析先给建议，确认后再应用；手动值优先。</span>
-      </div>
-      <div class="year-table">
-        ${items.length ? rows : '<div class="hint">先在画师串模块插入画师，才能生成逐画师年份表。</div>'}
-      </div>
-    ` : '<div class="hint">开启后可为画师串中的每位画师设置独立年份 / 年代范围；年份只用于筛选，不会写入最终提示词。</div>'}
-  </section>`;
-}
 function renderPromptView() {
   const draft = promptDraft();
   const order = promptModuleOrder();

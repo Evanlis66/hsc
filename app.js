@@ -50,8 +50,8 @@ function renderSidebar() {
         <span id="storageSize">计算中</span>
       </div>
       <div class="storage-actions">
+        <button class="btn btn-ghost" type="button" data-action="open-data-space">${icon('layers')} 数据空间</button>
         <button class="btn btn-ghost" type="button" data-action="export-data">${icon('download')} 导出</button>
-        <button class="btn btn-ghost" type="button" data-action="open-import">${icon('upload')} 导入</button>
       </div>
     </div>
     <div class="side-note">${icon('info')} 数据只保存在当前浏览器，换设备请先导出备份。</div>
@@ -59,17 +59,20 @@ function renderSidebar() {
   updateStorageUI();
 }
 
-function updateStorageUI(serialized) {
-  const raw = serialized || JSON.stringify(state);
-  const bytes = new Blob([raw]).size;
+function updateStorageUI() {
   const fill = $('#storageFill');
   const meter = $('#storageMeter');
   const counts = $('#storageCounts');
   const size = $('#storageSize');
   if (counts) counts.textContent = `${state.artists.length} 画师 · ${state.strings.length} 画师串`;
-  if (size) size.textContent = `${formatBytes(bytes)} / 约 5 MB`;
-  if (fill) fill.style.width = `${Math.min(100, (bytes / (5 * 1024 * 1024)) * 100)}%`;
-  if (meter) meter.classList.toggle('is-warn', bytes > 3.8 * 1024 * 1024);
+  const usage = typeof dataSpaceUsage === 'function' ? dataSpaceUsage() : null;
+  if (!usage) {
+    if (size) size.textContent = '计算中';
+    return;
+  }
+  if (size) size.textContent = `配置 ${formatBytes(usage.localBytes)} / 5 MB · 图库 ${formatBytes(usage.idbBytes)}`;
+  if (fill) fill.style.width = `${Math.min(100, (usage.localBytes / LOCAL_STORAGE_QUOTA) * 100)}%`;
+  if (meter) meter.classList.toggle('is-warn', usage.localBytes > 3.8 * 1024 * 1024);
 }
 
 /* -------------------------
@@ -86,9 +89,9 @@ function renderMain() {
   if (!main) return;
   const tab = ui.tab;
   const meta = {
-    artists: { eyebrow: 'Artist Library', title: '画师库', desc: '检索画师、整理分类，为每一位画师挑一张顺眼的封面。' },
+    artists: { eyebrow: 'Artist Library', title: '画师库', desc: '检索画师、整理文件夹，为每一位画师挑一张顺眼的封面。' },
     strings: { eyebrow: 'Prompt Strings', title: '画师串', desc: '把常用的组合收进来，随时复制、编辑、锁定与复用。' },
-    random: { eyebrow: 'Random Studio', title: '随机抓取', desc: '从选定分类里抽签，组合出下一支值得尝试的画风。' },
+    random: { eyebrow: 'Random Studio', title: '随机抓取', desc: '从选定文件夹范围里抽签，组合出下一支值得尝试的画风。' },
     prompt: { eyebrow: 'Prompt Composer', title: '提示词版面', desc: '画师串、普通提示词、画质提示词三个板块独立编辑，按当前格式合并输出正向提示词。' },
     library: { eyebrow: 'Prompt Library', title: '提示词库', desc: '管理自己的普通提示词、画质提示词与画师串，导入分析后按类型填入任务版面。' },
     ai: { eyebrow: 'Vision Analysis', title: 'AI 图片分析', desc: '上传图片，用兼容 OpenAI 的接口分析画面，并把结果写回提示词。' },
@@ -145,6 +148,9 @@ function renderMain() {
       <button class="tab ${tab === 'prompt' ? 'is-active' : ''}" type="button" role="tab" data-action="set-tab" data-tab="prompt" aria-selected="${tab === 'prompt'}">
         ${icon('book')} 提示词
       </button>
+      <button class="tab ${tab === 'library' ? 'is-active' : ''}" type="button" role="tab" data-action="set-tab" data-tab="library" aria-selected="${tab === 'library'}">
+        ${icon('layers')} 提示词库
+      </button>
       <button class="tab ${tab === 'ai' ? 'is-active' : ''}" type="button" role="tab" data-action="set-tab" data-tab="ai" aria-selected="${tab === 'ai'}">
         ${icon('spark')} AI 分析
       </button>
@@ -165,7 +171,7 @@ function toolbarHTML(tab) {
   const summary = isArtists
     ? `共 <strong>${filteredArtists().length}</strong> 位画师`
     : `共 <strong>${filteredStrings().length}</strong> 条画师串`;
-  const placeholder = isArtists ? '在当前分类中筛选…' : '搜索名称或画师串…';
+  const placeholder = isArtists ? '在当前文件夹中筛选…' : '搜索名称或画师串…';
   return `
     <div class="toolbar">
       <div class="toolbar-left" id="toolbarSummary">
@@ -263,14 +269,14 @@ function artistsContentHTML() {
       text: '从 Danbooru 检索画师、抓取作品，为每位画师挑封面。数据只留在本机，随时可以带走。',
       actions: `<button class="btn btn-primary" type="button" data-action="open-search">${icon('search')} 检索画师</button>
         <button class="btn btn-ghost" type="button" data-action="open-artist-editor">${icon('plus')} 手动添加</button>
-        <button class="btn btn-ghost" type="button" data-action="open-import">${icon('upload')} 导入数据</button>`,
+        <button class="btn btn-ghost" type="button" data-action="open-import">${icon('upload')} 导入画师</button>`,
       note: '画师与作品通过 Danbooru 公开 API 获取，需要网络连接。'
     });
   }
   if (!list.length) {
     return emptyStateHTML({
       title: '当前筛选下没有画师',
-      text: '换一个分类，或清除搜索条件再试试。',
+      text: '换一个文件夹，或清除搜索条件再试试。',
       actions: `<button class="btn btn-soft" type="button" data-action="clear-filter">${icon('refresh')} 清除筛选</button>
         <button class="btn btn-ghost" type="button" data-action="open-artist-editor">${icon('plus')} 添加画师</button>`,
       filtered: true
@@ -442,9 +448,9 @@ function getRandomPool() {
   const folderIds = settings.folderIds || [];
   if (folderIds.length) {
     const ids = new Set(state.folders.filter(folder => folderIds.includes(folder.id)).flatMap(folder => folder.artistIds));
-    return state.artists.filter(artist => ids.has(artist.id) && (typeof yearRuleAllowsArtist !== 'function' || yearRuleAllowsArtist(artist)));
+    return state.artists.filter(artist => ids.has(artist.id));
   }
-  return state.artists.filter(artist => typeof yearRuleAllowsArtist !== 'function' || yearRuleAllowsArtist(artist));
+  return [...state.artists];
 }
 
 function randomContentHTML() {
@@ -567,7 +573,7 @@ function randomResultsHTML() {
       <div class="random-empty">
         <div class="random-empty-art">${icon('dice')}</div>
         <h3>让灵感掷一次骰子</h3>
-        <p>选好分类范围，设置数量，然后点击「随机抓取画师串」。<br>锁定一条常用串，它会连同权重固定在每次结果里。</p>
+        <p>选好文件夹范围，设置数量，然后点击「随机抓取画师串」。<br>锁定一条常用串，它会连同权重固定在每次结果里。</p>
       </div>
     `;
   }
@@ -680,7 +686,6 @@ function randomResultFrom(baseLocked, picked, settings, mode) {
 }
 
 function generateRandom() {
-  if (typeof validateYearLimitsForRandom === 'function' && !validateYearLimitsForRandom()) return;
   const settings = state.settings.random;
   const mode = settings.mode || 'append';
   const pool = getRandomPool();
@@ -688,7 +693,7 @@ function generateRandom() {
   const selectedLockedIds = settings.lockedIds || [];
   const locked = selectedLockedIds.length ? lockedAll.filter(str => selectedLockedIds.includes(str.id)) : lockedAll;
   if (!pool.length && !locked.length) {
-    toast('当前范围内没有画师，请先添加画师或调整文件夹 / 分类范围', 'error');
+    toast('当前范围内没有画师，请先添加画师或调整文件夹范围', 'error');
     return;
   }
   if (settings.weights.enabled && !formatSupportsWeight()) {
@@ -752,13 +757,11 @@ function saveRandomResult(index) {
   const result = ui.randomResults[index];
   if (!result) return;
   const items = normalizeStringItems(result.items, result.content);
-  const scopeCats = (state.settings.random.scope || []).filter(id => id !== '__uncat__' && getCategory(id));
   state.strings.push({
     id: uid('s'),
     name: `随机串 ${formatTime()}`,
     content: formatItemsForFormat(items, currentFormat()),
     items,
-    categories: scopeCats,
     covers: [],
     coverIndex: 0,
     coverSource: '',
@@ -890,7 +893,6 @@ function onGlobalClick(event) {
     case 'go-home':
       event.preventDefault();
       ui.tab = 'artists';
-      ui.categoryId = 'all';
       ui.search = '';
       persist();
       renderAll();
@@ -902,12 +904,6 @@ function onGlobalClick(event) {
       ui.search = '';
       persist();
       renderAll();
-      break;
-    case 'select-category':
-      ui.categoryId = id || 'all';
-      persist();
-      renderSidebar();
-      renderMain();
       break;
     case 'select-folder':
       ui.folderId = id || 'all';
@@ -924,18 +920,11 @@ function onGlobalClick(event) {
     case 'new-folder':
       if (typeof openFolderEditor === 'function') openFolderEditor(null);
       break;
-    case 'clear-category':
-      ui.categoryId = 'all';
-      persist();
-      renderSidebar();
-      renderMain();
-      break;
     case 'clear-search':
       ui.search = '';
       renderMain();
       break;
     case 'clear-filter':
-      ui.categoryId = 'all';
       ui.search = '';
       persist();
       renderSidebar();
@@ -978,48 +967,15 @@ function onGlobalClick(event) {
         purgeArtistsKeepCover([...featureUI.artistSelection]);
       }
       break;
-    case 'save-now':
-      saveNow();
-      break;
     case 'open-storage-settings':
       openStorageSettings();
+      break;
+    case 'open-data-space':
+      openDataSpaceModal();
       break;
     case 'open-help':
       openHelpModal();
       break;
-    case 'add-category':
-      openCategoryModal();
-      break;
-    case 'rename-cat':
-      openCategoryModal(id);
-      break;
-    case 'delete-cat':
-      confirmDeleteCategory(id);
-      break;
-    case 'inline-add-cat': {
-      event.preventDefault();
-      const picker = actionEl.closest('.cat-picker');
-      const input = picker?.querySelector('.cat-inline input');
-      const name = input?.value.trim();
-      if (!name) { input?.focus(); break; }
-      const existing = state.categories.find(c => c.name.toLowerCase() === name.toLowerCase());
-      const category = createCategory(name);
-      if (!category) break;
-      persist();
-      renderSidebar();
-      if (!existing) {
-        const options = picker.querySelector('.cat-options');
-        options?.querySelector('.hint')?.remove();
-        options?.insertAdjacentHTML('beforeend', catChoiceHTML(category, true));
-        const addedInput = options ? Array.from(options.querySelectorAll('input[type="checkbox"]')).find(input => input.value === category.id) : null;
-        addedInput?.dispatchEvent(new Event('change', { bubbles: true }));
-        toast(`已新建分类「${category.name}」`, 'success', 1800);
-      } else {
-        toast('该分类已存在', 'info', 1800);
-      }
-      if (input) input.value = '';
-      break;
-    }
     case 'open-artist':
       openArtistDetail(id);
       break;
@@ -1066,19 +1022,6 @@ function onGlobalClick(event) {
       renderContent();
       break;
     }
-    case 'scope-all':
-      state.settings.random.scope = [
-        ...state.categories.map(c => c.id),
-        ...(state.artists.some(a => !a.categories.length) ? ['__uncat__'] : [])
-      ];
-      persist();
-      renderContent();
-      break;
-    case 'scope-none':
-      state.settings.random.scope = [];
-      persist();
-      renderContent();
-      break;
     case 'folder-scope-none':
       state.settings.random.folderIds = [];
       persist();
@@ -1125,17 +1068,6 @@ function onGlobalChange(event) {
     renderContent();
     return;
   }
-  if (target.matches('[data-cat]') && target.closest('#scopeGrid')) {
-    const cat = target.dataset.cat;
-    const scope = new Set(state.settings.random.scope || []);
-    if (target.checked) scope.add(cat); else scope.delete(cat);
-    state.settings.random.scope = [...scope];
-    persist();
-    target.closest('.scope-chip')?.classList.toggle('on', target.checked);
-    const counter = $('#randomPoolCount');
-    if (counter) counter.textContent = `范围内 ${getRandomPool().length} 位画师`;
-    return;
-  }
   if (target.matches('[data-random-locked]')) {
     const locked = state.strings.filter(str => str.locked && str.content.trim());
     const selected = [...document.querySelectorAll('[data-random-locked]:checked')].map(input => input.dataset.randomLocked);
@@ -1175,11 +1107,6 @@ function onGlobalKeydown(event) {
   if (event.key === 'Escape') {
     if (typeof handleEscapeLayers === 'function' && handleEscapeLayers()) return;
   }
-  if (event.key === 'Enter' && event.target.matches('.cat-inline input')) {
-    event.preventDefault();
-    event.target.closest('.cat-inline')?.querySelector('[data-action="inline-add-cat"]')?.click();
-    return;
-  }
   if (event.key === 'Enter' && event.target.id === 'globalSearchInput') {
     event.preventDefault();
     openSearchModal(event.target.value || '');
@@ -1218,7 +1145,7 @@ async function init() {
   renderAll();
   if (loadNotice) setTimeout(() => toast(loadNotice, 'info', 4200), 300);
   if (location.protocol === 'file:') {
-    setTimeout(() => toast('Danbooru 检索建议运行 start.bat 后用本地代理打开', 'info', 5200), 900);
+    setTimeout(() => toast('当前是本地文件打开：图源会自动切换备用代理，若仍失败可在「网络设置」配置自己的 CORS 代理', 'info', 5200), 900);
   }
 }
 

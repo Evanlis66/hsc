@@ -24,7 +24,6 @@ let loadNotice = '';
 let state = loadState();
 let ui = {
   tab: ['artists', 'strings', 'random', 'prompt', 'library', 'ai', 'saves'].includes(state.ui?.tab) ? state.ui.tab : 'artists',
-  categoryId: state.ui?.categoryId || 'all',
   folderId: state.ui?.folderId || 'all',
   search: '',
   randomResults: []
@@ -202,15 +201,12 @@ function defaultPromptDraft() {
     weights: '',
     order: ['string', 'normal', 'quality'],
     enabled: { string: true, normal: true, quality: true },
-    yearEnabled: false,
-    yearRules: [],
     updatedAt: 0
   };
 }
 function defaultState() {
   return {
     version: 2,
-    categories: [],
     artists: [],
     strings: [],
     folders: [],
@@ -222,7 +218,7 @@ function defaultState() {
       sortStrings: 'recent',
       danbooruProxy: '',
       random: {
-        scope: [], folderIds: [], lockedIds: [], mode: 'append', count: 3, per: 2, allowDup: false, combine: true,
+        folderIds: [], lockedIds: [], mode: 'append', count: 3, per: 2, allowDup: false, combine: true,
         weights: { enabled: false, min: 0.8, max: 1.2, precision: 2, target: 'per', allowDup: false, preserveLocked: true }
       }
     },
@@ -232,11 +228,9 @@ function defaultState() {
     saveModules: [],
     saveCategories: [],
     attachments: [],
-    autoCategoryRules: [],
-    artistYearLimits: {},
     aiConfig: { baseUrl: 'https://api.openai.com/v1', model: '', apiKey: '' },
     analysisRecords: [],
-    ui: { tab: 'artists', categoryId: 'all' }
+    ui: { tab: 'artists', folderId: 'all' }
   };
 }
 
@@ -272,7 +266,6 @@ function storageSmallSnapshot() {
 
 function storageLargeSnapshot() {
   return {
-    categories: state.categories,
     artists: state.artists,
     strings: state.strings,
     keptStringId: state.keptStringId,
@@ -280,8 +273,6 @@ function storageLargeSnapshot() {
     saveModules: state.saveModules,
     saveCategories: state.saveCategories,
     attachments: state.attachments,
-    autoCategoryRules: state.autoCategoryRules,
-    artistYearLimits: state.artistYearLimits,
     analysisRecords: state.analysisRecords,
     folders: state.folders
   };
@@ -345,7 +336,6 @@ async function hydrateStateFromStorage() {
   }
   storageReady = true;
   ui.tab = ['artists', 'strings', 'random', 'prompt', 'library', 'ai', 'saves'].includes(state.ui?.tab) ? state.ui.tab : ui.tab;
-  ui.categoryId = state.ui?.categoryId || ui.categoryId;
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(storageSmallSnapshot())); } catch (err) { /* ignore */ }
 }
 
@@ -354,23 +344,8 @@ function scheduleLargeSave() {
   if (storageTimer) clearTimeout(storageTimer);
   storageTimer = setTimeout(() => {
     storageTimer = null;
-    idbPutLarge(storageLargeSnapshot()).catch(() => { /* saveNow reports hard failures */ });
+    idbPutLarge(storageLargeSnapshot()).catch(() => { /* 下次保存会重试 */ });
   }, 420);
-}
-
-async function saveNow() {
-  if (storageTimer) { clearTimeout(storageTimer); storageTimer = null; }
-  let ok = true;
-  try {
-    await idbPutLarge(storageLargeSnapshot());
-  } catch (err) {
-    ok = false;
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (inner) { /* ignore */ }
-  }
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(storageSmallSnapshot())); } catch (err) { ok = false; }
-  updateStorageUI(JSON.stringify(state));
-  toast(ok ? '已保存到本地' : 'IndexedDB 保存失败，已尝试写入 localStorage', ok ? 'success' : 'error', 3200);
-  return ok;
 }
 
 function normalizeState(data) {
@@ -412,20 +387,27 @@ function normalizeState(data) {
   next.currentFormatId = next.formats.some(format => format.id === data.currentFormatId)
     ? data.currentFormatId : 'comma';
 
-  next.categories = Array.isArray(data.categories)
+  /* 旧版「分类」数据只在这里读一次，用于迁移成画师文件夹 */
+  const legacyCategories = Array.isArray(data.categories)
     ? data.categories.filter(c => c && c.id && c.name).map(c => ({
         id: String(c.id),
-        name: String(c.name).slice(0, 28),
-        createdAt: Number(c.createdAt) || Date.now()
+        name: String(c.name).slice(0, 28)
       }))
     : [];
+  const legacyCatIds = new Set(legacyCategories.map(c => c.id));
+  const legacyArtistCats = new Map();
+  for (const raw of Array.isArray(data.artists) ? data.artists : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const tag = normalizeTag(raw.tag || raw.name || '');
+    if (!tag) continue;
+    const cats = (Array.isArray(raw.categories) ? [...new Set(raw.categories.map(String))] : []).filter(id => legacyCatIds.has(id));
+    if (cats.length) legacyArtistCats.set(tagKey(tag), cats);
+  }
 
-  const catIds = new Set(next.categories.map(c => c.id));
-  const cleanCats = arr => (Array.isArray(arr) ? [...new Set(arr.map(String))].filter(id => catIds.has(id)) : []);
-  next.artists = (Array.isArray(data.artists) ? data.artists : []).map(a => normalizeArtist(a, cleanCats)).filter(Boolean);
+  next.artists = (Array.isArray(data.artists) ? data.artists : []).map(a => normalizeArtist(a)).filter(Boolean);
   const currentFormat = next.formats.find(format => format.id === next.currentFormatId) || next.formats[0];
   next.strings = (Array.isArray(data.strings) ? data.strings : [])
-    .map(s => normalizeString(s, cleanCats, currentFormat))
+    .map(s => normalizeString(s, currentFormat))
     .filter(Boolean);
   const artistIds = new Set(next.artists.map(artist => artist.id));
   next.folders = (Array.isArray(data.folders) ? data.folders : [])
@@ -450,9 +432,8 @@ function normalizeState(data) {
       updatedAt: Date.now()
     });
   }
-  const migratedCategoryFolders = next.categories.length > 0;
-  if (migratedCategoryFolders) {
-    for (const category of next.categories) {
+  if (legacyCategories.length) {
+    for (const category of legacyCategories) {
       let folder = next.folders.find(item => item.name === category.name);
       if (!folder) {
         folder = {
@@ -466,24 +447,28 @@ function normalizeState(data) {
         next.folders.push(folder);
       }
       for (const artist of next.artists) {
-        if (artist.categories.includes(category.id) && !folder.artistIds.includes(artist.id)) {
+        const cats = legacyArtistCats.get(tagKey(artist.tag)) || [];
+        if (cats.includes(category.id) && !folder.artistIds.includes(artist.id)) {
           folder.artistIds.push(artist.id);
         }
       }
     }
-    next.artists.forEach(artist => { artist.categories = []; });
-    next.strings.forEach(str => { str.categories = []; });
-    next.categories = [];
-    next.ui.categoryId = 'all';
   }
 
-  next.settings.random.scope = Array.isArray(next.settings.random.scope)
-    ? [...new Set(next.settings.random.scope.map(String))].filter(id => id === '__uncat__' || catIds.has(id))
-    : [];
+  /* 旧版随机范围（分类 id）按分类名对应到迁移后的文件夹 */
+  const legacyFolderIdByCategory = new Map(legacyCategories.map(category => [
+    category.id,
+    next.folders.find(folder => folder.name === category.name)?.id || ''
+  ]));
+  const legacyScopeFolderIds = (Array.isArray(data.settings?.random?.scope) ? data.settings.random.scope : [])
+    .map(id => legacyFolderIdByCategory.get(String(id)))
+    .filter(Boolean);
+
   const folderIds = new Set(next.folders.map(folder => folder.id));
-  next.settings.random.folderIds = Array.isArray(next.settings.random.folderIds)
-    ? [...new Set(next.settings.random.folderIds.map(String).filter(id => folderIds.has(id)))]
-    : [];
+  next.settings.random.folderIds = [...new Set([
+    ...(Array.isArray(next.settings.random.folderIds) ? next.settings.random.folderIds.map(String) : []),
+    ...legacyScopeFolderIds
+  ].filter(id => folderIds.has(id)))];
   const lockedStringIds = new Set(next.strings.filter(str => str.locked).map(str => str.id));
   next.settings.random.lockedIds = Array.isArray(next.settings.random.lockedIds)
     ? [...new Set(next.settings.random.lockedIds.map(String).filter(id => lockedStringIds.has(id)))]
@@ -589,37 +574,8 @@ function normalizeState(data) {
       })).filter(att => att.url) : [],
       coverUrl: safeImageUrl(item.coverUrl || ''),
       coverSource: ['user', 'local', 'artist'].includes(item.coverSource) ? item.coverSource : '',
-      yearRules: Array.isArray(item.yearRules) ? item.yearRules : [],
-      yearEnabled: !!item.yearEnabled,
       createdAt: Number(item.createdAt) || Date.now()
     }));
-  next.autoCategoryRules = (Array.isArray(data.autoCategoryRules) ? data.autoCategoryRules : [])
-    .filter(item => item && typeof item === 'object')
-    .map(item => ({
-      id: String(item.id || uid('rule')),
-      name: String(item.name || '规则').slice(0, 40),
-      field: ['keyword', 'format', 'source', 'year'].includes(item.field) ? item.field : 'keyword',
-      value: String(item.value || '').slice(0, 80),
-      from: Number(item.from) || null,
-      to: Number(item.to) || null,
-      categoryId: saveCatIds.has(String(item.categoryId)) ? String(item.categoryId) : (catIds.has(String(item.categoryId)) ? String(item.categoryId) : ''),
-      createdAt: Number(item.createdAt) || Date.now()
-    }));
-  next.artistYearLimits = {};
-  if (data.artistYearLimits && typeof data.artistYearLimits === 'object') {
-    for (const [tag, rule] of Object.entries(data.artistYearLimits)) {
-      if (!rule || typeof rule !== 'object') continue;
-      const from = Number(rule.from) || null;
-      const to = Number(rule.to) || null;
-      if (!from && !to) continue;
-      next.artistYearLimits[tagKey(tag)] = {
-        from,
-        to,
-        source: String(rule.source || 'manual'),
-        updatedAt: Number(rule.updatedAt) || Date.now()
-      };
-    }
-  }
   next.aiConfig = {
     baseUrl: String(data.aiConfig?.baseUrl || base.aiConfig.baseUrl || '').trim(),
     model: String(data.aiConfig?.model || '').trim(),
@@ -631,17 +587,16 @@ function normalizeState(data) {
   }
 
   if (!['artists', 'strings', 'random', 'prompt', 'library', 'ai', 'saves'].includes(next.ui.tab)) next.ui.tab = 'artists';
-  const validFilter = next.ui.categoryId === 'all' || next.ui.categoryId === 'favorite' ||
-    next.ui.categoryId === 'uncategorized' || catIds.has(next.ui.categoryId);
-  if (!validFilter) next.ui.categoryId = 'all';
   const folderFilter = next.ui.folderId || 'all';
   next.ui.folderId = ['all', 'uncategorized'].includes(folderFilter) || next.folders.some(folder => folder.id === folderFilter)
     ? folderFilter : 'all';
 
-  if (migratedCategoryFolders) {
-    next.settings.random.scope = [];
-    next.autoCategoryRules = [];
-  }
+  /* 丢弃已废弃的旧字段，避免旧备份把它们带回状态里 */
+  delete next.categories;
+  delete next.autoCategoryRules;
+  delete next.artistYearLimits;
+  delete next.settings.random.scope;
+  delete next.ui.categoryId;
   return next;
 }
 
@@ -661,15 +616,6 @@ function normalizePromptDraft(raw) {
   for (const id of ids) {
     draft.enabled[id] = draft.enabled[id] !== false;
   }
-  draft.yearEnabled = !!src.yearEnabled;
-  draft.yearRules = (Array.isArray(src.yearRules) ? src.yearRules : [])
-    .filter(rule => rule && typeof rule === 'object')
-    .map(rule => ({
-      tag: normalizeTag(rule.tag || ''),
-      from: Number(rule.from) || null,
-      to: Number(rule.to) || null
-    }))
-    .filter(rule => rule.tag);
   draft.order = Array.isArray(src.order)
     ? [...new Set(src.order.map(String).filter(id => ids.includes(id)))]
     : [];
@@ -680,7 +626,7 @@ function normalizePromptDraft(raw) {
   return draft;
 }
 
-function normalizeArtist(raw, cleanCats) {
+function normalizeArtist(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const tag = normalizeTag(raw.tag || raw.name || '');
   if (!tag) return null;
@@ -694,7 +640,6 @@ function normalizeArtist(raw, cleanCats) {
     tag,
     slug: String(raw.slug || slugFromTag(tag)),
     posts: Number(raw.posts) || 0,
-    categories: cleanCats(raw.categories),
     works,
     covers: finalCovers,
     coverIndex: clamp(parseInt(raw.coverIndex, 10) || 0, 0, Math.max(0, finalCovers.length - 1)),
@@ -705,7 +650,7 @@ function normalizeArtist(raw, cleanCats) {
   };
 }
 
-function normalizeString(raw, cleanCats, activeFormat) {
+function normalizeString(raw, activeFormat) {
   if (!raw || typeof raw !== 'object') return null;
   const covers = uniqueUrls(Array.isArray(raw.covers) ? raw.covers : []);
   const items = normalizeStringItems(raw.items, raw.content);
@@ -721,7 +666,6 @@ function normalizeString(raw, cleanCats, activeFormat) {
     name: String(raw.name || '未命名画师串').slice(0, 64),
     content,
     items,
-    categories: cleanCats(raw.categories),
     covers,
     coverSources,
     coverIndex: clamp(parseInt(raw.coverIndex, 10) || 0, 0, Math.max(0, covers.length - 1)),
@@ -766,7 +710,6 @@ function defaultCoversFor(tag, slug, works) {
 
 function persist() {
   state.ui.tab = ui.tab;
-  state.ui.categoryId = ui.categoryId;
   state.ui.folderId = ui.folderId;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(storageSmallSnapshot()));
@@ -872,7 +815,7 @@ async function fetchDanbooruJson(path, params = {}) {
       lastError = err;
     }
   }
-  throw new Error(`Danbooru 请求失败：${lastError?.message || '网络错误'}。建议运行 start.bat 通过本地代理访问，或在「网络设置」配置 CORS 代理。`);
+  throw new Error(`Danbooru 请求失败：${lastError?.message || '网络错误'}。已自动尝试直连与公共代理仍失败，可在「网络设置」配置自己的 CORS 代理。`);
 }
 function filterArtistTags(data, limit = 50) {
   return (Array.isArray(data) ? data : [])
@@ -1331,61 +1274,23 @@ function getLinkedArtists(str) {
 }
 
 /* -------------------------
-   Categories
-   ------------------------- */
-function getCategory(id) {
-  return state.categories.find(c => c.id === id) || null;
-}
-function categoryName(id) {
-  if (id === 'all') return '全部';
-  if (id === 'favorite') return '收藏';
-  if (id === 'uncategorized') return '未分类';
-  return getCategory(id)?.name || '未分类';
-}
-function categoryCount(id) {
-  return state.artists.filter(a => matchesCategory(a, id)).length +
-    state.strings.filter(s => matchesCategory(s, id)).length;
-}
-function createCategory(name) {
-  const clean = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 28);
-  if (!clean) return null;
-  const exists = state.categories.find(c => c.name.toLowerCase() === clean.toLowerCase());
-  if (exists) return exists;
-  const category = { id: uid('cat'), name: clean, createdAt: Date.now() };
-  state.categories.push(category);
-  return category;
-}
-function deleteCategoryById(id) {
-  const category = getCategory(id);
-  if (!category) return;
-  state.categories = state.categories.filter(c => c.id !== id);
-  state.artists.forEach(a => { a.categories = a.categories.filter(catId => catId !== id); });
-  state.strings.forEach(s => { s.categories = s.categories.filter(catId => catId !== id); });
-  state.settings.random.scope = state.settings.random.scope.filter(catId => catId !== id);
-  if (ui.categoryId === id) ui.categoryId = 'all';
-  persist();
-  renderAll();
-  toast(`分类「${category.name}」已删除`, 'success');
-}
-
-/* -------------------------
    Filtering
    ------------------------- */
-function matchesCategory(item, catId = ui.categoryId) {
-  if (!item) return false;
-  if (catId === 'all') return true;
-  if (catId === 'favorite') return !!item.favorite;
-  if (catId === 'uncategorized') return !item.categories || item.categories.length === 0;
-  return Array.isArray(item.categories) && item.categories.includes(catId);
-}
-function categorySearchText(item) {
-  return (item.categories || []).map(id => getCategory(id)?.name || '').join(' ');
-}
 function foldersForArtist(artistId) {
   return state.folders.filter(folder => folder.artistIds.includes(artistId));
 }
 function artistFolderNames(artistId) {
   return foldersForArtist(artistId).map(folder => folder.name).join(' ');
+}
+function ensureFolderByName(name) {
+  const clean = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 28);
+  if (!clean) return null;
+  let folder = state.folders.find(item => item.name.toLowerCase() === clean.toLowerCase());
+  if (!folder) {
+    folder = { id: uid('folder'), name: clean, note: '', artistIds: [], createdAt: Date.now(), updatedAt: Date.now() };
+    state.folders.push(folder);
+  }
+  return folder;
 }
 function syncArtistFolders(artistId, folderIds) {
   const selected = new Set(folderIds || []);
@@ -1621,29 +1526,8 @@ function parseUrlList(text) {
 }
 
 /* -------------------------
-   Category picker markup
+   Folder picker markup
    ------------------------- */
-function catChoiceHTML(category, checked = false) {
-  return `<label class="cat-choice">
-    <input type="checkbox" value="${esc(category.id)}" ${checked ? 'checked' : ''}>
-    <span class="dot" style="--dot:${catColor(category.name)}"></span>${esc(category.name)}
-  </label>`;
-}
-function categoryPickerHTML(selected = []) {
-  const options = state.categories.length
-    ? state.categories.map(c => catChoiceHTML(c, selected.includes(c.id))).join('')
-    : '<span class="hint">暂无分类，可在下方新建。</span>';
-  return `<div class="cat-picker">
-    <div class="cat-options">${options}</div>
-    <div class="cat-inline">
-      <input type="text" placeholder="新建分类名称…" maxlength="28" aria-label="新建分类名称">
-      <button class="mini-btn" type="button" data-action="inline-add-cat">添加</button>
-    </div>
-  </div>`;
-}
-function readPickerCategories(root = document) {
-  return $$('.cat-picker input[type="checkbox"]:checked', root).map(input => input.value);
-}
 function folderPickerHTML(artistId = '') {
   const selected = new Set(foldersForArtist(artistId).map(folder => folder.id));
   const options = state.folders.length
@@ -1719,38 +1603,6 @@ function toggleStringLock(id) {
   persist();
   renderAll();
 }
-function exportConfig() {
-  const config = storageSmallSnapshot();
-  config.aiConfig = { ...config.aiConfig, apiKey: '' };
-  downloadFile(JSON.stringify({
-    app: EXPORT_APP,
-    kind: 'config',
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    config
-  }, null, 2), `nai-config-${formatDate(Date.now())}.json`);
-  toast('配置已导出（不含 API Key）', 'success', 3200);
-}
-
-function importConfigData(data) {
-  const config = data?.config && typeof data.config === 'object' ? data.config : data;
-  if (!config || typeof config !== 'object') throw new Error('配置文件格式无效');
-  state = normalizeState({
-    ...state,
-    formats: config.formats || state.formats,
-    currentFormatId: config.currentFormatId || state.currentFormatId,
-    settings: { ...state.settings, ...(config.settings || {}) },
-    promptDraft: config.promptDraft || state.promptDraft,
-    promptTemplates: config.promptTemplates || state.promptTemplates,
-    aiConfig: { ...state.aiConfig, ...(config.aiConfig || {}), apiKey: state.aiConfig.apiKey },
-    ui: config.ui || state.ui
-  });
-  ui.tab = ['artists', 'strings', 'random', 'prompt', 'library', 'ai', 'saves'].includes(state.ui?.tab) ? state.ui.tab : ui.tab;
-  persist();
-  renderAll();
-  toast('配置已导入，API Key 保持原值', 'success', 3600);
-}
-
 async function clearAllLocalData() {
   showConfirm({
     title: '清空本地数据？',
@@ -1781,53 +1633,30 @@ function openStorageSettings() {
   const body = `
     <div class="notice">${icon('info')}<span>小配置（AI 地址、模型、格式、三个板块草稿、开关）保存在 localStorage；画师库、图片、提示词库、保存模块与分析记录保存在 IndexedDB。</span></div>
     <div class="save-toolbar" style="margin-top:12px">
-      <button class="btn btn-primary btn-sm" type="button" data-storage-action="save-now">${icon('check')} 立即保存</button>
-      <button class="btn btn-ghost btn-sm" type="button" data-storage-action="export-config">${icon('download')} 导出配置</button>
-      <label class="btn btn-ghost btn-sm">${icon('upload')} 导入配置<input id="configImportFile" type="file" accept=".json,application/json" hidden></label>
+      <button class="btn btn-primary btn-sm" type="button" data-storage-action="open-data-space">${icon('layers')} 数据空间</button>
       <button class="btn btn-ghost btn-sm" type="button" data-storage-action="export-data">${icon('download')} 导出完整备份</button>
-      <button class="btn btn-ghost btn-sm" type="button" data-storage-action="import-data">${icon('upload')} 导入完整备份</button>
       <button class="btn btn-danger btn-sm" type="button" data-storage-action="clear-all">${icon('trash')} 清空本地数据</button>
     </div>
+    <div class="hint">完整备份的导入请在「数据空间」里用「导入」并选择覆盖模式完成。</div>
     <div class="hint" id="storageSettingsStatus">${status} · 画师 ${state.artists.length} · 画师串 ${state.strings.length} · 提示词 ${state.promptSnippets.length} · 保存 ${state.saveModules.length}</div>
   `;
   const modal = openModal({
     title: '本地数据与保存',
-    subtitle: '自动保存已开启，也可以立即保存或迁移配置',
+    subtitle: '自动保存已开启；细粒度清理与导入导出都在数据空间',
     titleIcon: 'layers',
     size: 'modal-md',
     body,
     footer: `<button class="btn btn-ghost" type="button" data-modal-close="1">关闭</button>`
   });
   if (!modal) return;
-  const statusEl = modal.querySelector('#storageSettingsStatus');
-  modal.querySelector('[data-storage-action="save-now"]')?.addEventListener('click', async () => {
-    const ok = await saveNow();
-    if (statusEl) statusEl.textContent = ok ? '刚刚已保存到本地' : '保存失败，请检查浏览器存储权限';
-  });
-  modal.querySelector('[data-storage-action="export-config"]')?.addEventListener('click', exportConfig);
-  modal.querySelector('[data-storage-action="export-data"]')?.addEventListener('click', exportData);
-  modal.querySelector('[data-storage-action="import-data"]')?.addEventListener('click', () => {
+  modal.querySelector('[data-storage-action="open-data-space"]')?.addEventListener('click', () => {
     closeModal();
-    openImportModal();
+    openDataSpaceModal();
   });
+  modal.querySelector('[data-storage-action="export-data"]')?.addEventListener('click', exportData);
   modal.querySelector('[data-storage-action="clear-all"]')?.addEventListener('click', () => {
     closeModal();
     clearAllLocalData();
-  });
-  modal.querySelector('#configImportFile')?.addEventListener('change', event => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        importConfigData(JSON.parse(String(reader.result || '{}')));
-        closeModal();
-      } catch (err) {
-        toast(`配置导入失败：${err.message}`, 'error', 4200);
-      }
-    };
-    reader.readAsText(file);
-    event.target.value = '';
   });
 }
 
@@ -1836,7 +1665,6 @@ function exportData() {
     app: EXPORT_APP,
     version: 2,
     exportedAt: new Date().toISOString(),
-    categories: state.categories,
     artists: state.artists,
     strings: state.strings,
     folders: state.folders,
@@ -1850,13 +1678,292 @@ function exportData() {
     saveModules: state.saveModules,
     saveCategories: state.saveCategories,
     attachments: state.attachments,
-    autoCategoryRules: state.autoCategoryRules,
-    artistYearLimits: state.artistYearLimits,
     analysisRecords: state.analysisRecords,
     aiConfig: { ...state.aiConfig, apiKey: '' }
   };
   downloadFile(JSON.stringify(payload, null, 2), `nai-artist-studio-${formatDate(Date.now())}.json`);
   toast('备份已导出，可导入到其他设备', 'success', 3200);
+}
+
+/* -------------------------
+   数据空间：占用查看 / 勾选清理 / 勾选导出导入
+   ------------------------- */
+const LOCAL_STORAGE_QUOTA = 5 * 1024 * 1024;
+const DATA_SPACE_ITEMS = [
+  { key: 'artists', label: '画师库（含作品图与封面）', store: 'idb' },
+  { key: 'strings', label: '画师串', store: 'idb' },
+  { key: 'folders', label: '画师文件夹', store: 'idb' },
+  { key: 'promptSnippets', label: '提示词库', store: 'idb' },
+  { key: 'saveModules', label: '保存模块', store: 'idb' },
+  { key: 'saveCategories', label: '存档分类', store: 'idb' },
+  { key: 'attachments', label: '附件图片', store: 'idb' },
+  { key: 'analysisRecords', label: 'AI 分析记录', store: 'idb' },
+  { key: 'formats', label: '画师串格式', store: 'local' },
+  { key: 'promptTemplates', label: '提示词模板', store: 'local' },
+  { key: 'promptDraft', label: '任务提示词草稿', store: 'local' },
+  { key: 'settings', label: '网络与随机设置', store: 'local' },
+  { key: 'aiConfig', label: 'AI 配置（不含 Key）', store: 'local' },
+  { key: 'ui', label: '界面状态', store: 'local' }
+];
+
+function dataSpaceBytes(value) {
+  if (value === undefined || value === null) return 0;
+  try {
+    return new Blob([JSON.stringify(value)]).size;
+  } catch (err) {
+    return 0;
+  }
+}
+function dataSpaceCount(value) {
+  if (Array.isArray(value)) return value.length;
+  if (value && typeof value === 'object') return Object.keys(value).length;
+  return value ? 1 : 0;
+}
+function dataSpaceUsage() {
+  const rows = DATA_SPACE_ITEMS.map(item => ({
+    ...item,
+    bytes: dataSpaceBytes(state[item.key]),
+    count: dataSpaceCount(state[item.key])
+  }));
+  const localBytes = dataSpaceBytes(storageSmallSnapshot());
+  const idbBytes = rows.filter(row => row.store === 'idb').reduce((sum, row) => sum + row.bytes, 0);
+  return { rows, localBytes, idbBytes };
+}
+function dataSpaceApplyDependencies(clearedKeys) {
+  if (clearedKeys.includes('artists')) {
+    const alive = new Set(state.artists.map(artist => artist.id));
+    state.folders = (state.folders || []).map(folder => ({
+      ...folder,
+      artistIds: (folder.artistIds || []).filter(id => alive.has(id))
+    }));
+  }
+  if (clearedKeys.includes('strings') && state.keptStringId && !state.strings.some(str => str.id === state.keptStringId)) {
+    state.keptStringId = null;
+  }
+  if (clearedKeys.includes('folders') && !['all', 'uncategorized'].includes(ui.folderId) && !state.folders.some(folder => folder.id === ui.folderId)) {
+    ui.folderId = 'all';
+  }
+  if (clearedKeys.includes('formats')) state.currentFormatId = defaultState().currentFormatId;
+  if (clearedKeys.includes('ui')) {
+    ui.tab = 'artists';
+    ui.folderId = 'all';
+  }
+}
+function clearDataSpace(keys) {
+  const defaults = defaultState();
+  const cleared = keys.filter(key => DATA_SPACE_ITEMS.some(item => item.key === key));
+  if (!cleared.length) return [];
+  cleared.forEach(key => { state[key] = defaults[key]; });
+  dataSpaceApplyDependencies(cleared);
+  state = normalizeState({ ...state });
+  persist();
+  renderAll();
+  return cleared;
+}
+function exportDataSpace(keys) {
+  const selected = keys.filter(key => DATA_SPACE_ITEMS.some(item => item.key === key));
+  if (!selected.length) return false;
+  const payload = {
+    app: EXPORT_APP,
+    kind: 'partial',
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    keys: selected
+  };
+  selected.forEach(key => {
+    payload[key] = key === 'aiConfig' ? { ...state.aiConfig, apiKey: '' } : state[key];
+  });
+  downloadFile(JSON.stringify(payload, null, 2), `nai-data-${formatDate(Date.now())}.json`);
+  return true;
+}
+function mergeDataSpaceValue(current, incoming) {
+  if (Array.isArray(current) && Array.isArray(incoming)) {
+    const tokenOf = item => (item && typeof item === 'object' && item.id) ? `id:${item.id}` : JSON.stringify(item);
+    const seen = new Set(current.map(tokenOf));
+    const merged = [...current];
+    incoming.forEach(item => {
+      const token = tokenOf(item);
+      if (seen.has(token)) return;
+      seen.add(token);
+      merged.push(item);
+    });
+    return merged;
+  }
+  if (current && incoming && typeof current === 'object' && typeof incoming === 'object' &&
+    !Array.isArray(current) && !Array.isArray(incoming)) {
+    return { ...current, ...incoming };
+  }
+  return incoming;
+}
+function importDataSpace(data, keys, mode = 'replace') {
+  const source = data && typeof data === 'object' ? data : null;
+  if (!source) throw new Error('文件内容不是有效的 JSON 对象');
+  const selected = keys.filter(key => DATA_SPACE_ITEMS.some(item => item.key === key) && source[key] !== undefined);
+  if (!selected.length) throw new Error('所选项目在文件里不存在');
+  selected.forEach(key => {
+    state[key] = mode === 'merge' ? mergeDataSpaceValue(state[key], source[key]) : source[key];
+  });
+  if (selected.includes('aiConfig')) state.aiConfig = { ...state.aiConfig, apiKey: state.aiConfig.apiKey };
+  state = normalizeState({ ...state });
+  dataSpaceApplyDependencies([]);
+  persist();
+  renderAll();
+  return selected;
+}
+function openDataSpaceModal() {
+  const usage = dataSpaceUsage();
+  const rowsHtml = usage.rows.map((row, index) => `
+    <label class="dataspace-row" style="--i:${Math.min(index, 14)}">
+      <input type="checkbox" data-ds-key="${esc(row.key)}">
+      <span class="dataspace-name">${esc(row.label)}</span>
+      <span class="dataspace-store">${row.store === 'idb' ? 'IndexedDB' : 'localStorage'}</span>
+      <span class="dataspace-count">${formatNumber(row.count)} 项</span>
+      <span class="dataspace-size">${formatBytes(row.bytes)}</span>
+    </label>`).join('');
+  const body = `
+    <div class="notice">${icon('info')}<span>勾选后可以只清理、只导出或只导入这些数据，未勾选的内容不会被动。导入时只会写入勾选的项目。</span></div>
+    <div class="dataspace-summary">
+      <div class="dataspace-bar">
+        <div class="dataspace-bar-head"><span>localStorage 小配置</span><span id="dsLocalText"></span></div>
+        <div class="storage-meter"><span id="dsLocalFill"></span></div>
+      </div>
+      <div class="dataspace-bar">
+        <div class="dataspace-bar-head"><span>IndexedDB 大数据</span><span id="dsIdbText"></span></div>
+        <div class="hint" id="dsEstimate">浏览器实际占用计算中…</div>
+      </div>
+    </div>
+    <div class="dataspace-toolbar">
+      <button class="btn btn-ghost btn-sm" type="button" data-ds-action="select-all">全选</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-ds-action="invert">反选</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-ds-action="select-idb">只选大数据</button>
+      <span class="hint" id="dsSelected" style="margin-left:auto">未选择任何项目</span>
+    </div>
+    <div class="dataspace-list" id="dsList">${rowsHtml}</div>
+    <input id="dsImportFile" type="file" accept=".json,application/json" hidden>
+  `;
+  const footer = `
+    <button class="btn btn-danger btn-sm" type="button" data-ds-action="clear">${icon('trash')} 清理所选</button>
+    <button class="btn btn-ghost btn-sm" type="button" data-ds-action="export">${icon('download')} 导出所选</button>
+    <button class="btn btn-ghost btn-sm" type="button" data-ds-action="import-replace">${icon('upload')} 导入覆盖</button>
+    <button class="btn btn-ghost btn-sm" type="button" data-ds-action="import-merge">${icon('upload')} 导入合并</button>
+    <button class="btn btn-ghost" type="button" data-modal-close="1">关闭</button>`;
+  const modal = openModal({
+    title: '数据空间',
+    subtitle: '查看各类数据占用，按需清理、导出或导入',
+    titleIcon: 'layers',
+    size: 'modal-md',
+    body,
+    footer
+  });
+  if (!modal) return;
+
+  const localText = modal.querySelector('#dsLocalText');
+  const localFill = modal.querySelector('#dsLocalFill');
+  const idbText = modal.querySelector('#dsIdbText');
+  const selectedEl = modal.querySelector('#dsSelected');
+  const fileInput = modal.querySelector('#dsImportFile');
+  if (localText) localText.textContent = `${formatBytes(usage.localBytes)} / ${formatBytes(LOCAL_STORAGE_QUOTA)}`;
+  if (localFill) localFill.style.width = `${Math.min(100, (usage.localBytes / LOCAL_STORAGE_QUOTA) * 100)}%`;
+  if (idbText) idbText.textContent = formatBytes(usage.idbBytes);
+  if (navigator.storage?.estimate) {
+    navigator.storage.estimate().then(estimate => {
+      const el = modal.querySelector('#dsEstimate');
+      if (el) el.textContent = `浏览器实际占用 ${formatBytes(estimate.usage || 0)} / 可用配额 ${formatBytes(estimate.quota || 0)}`;
+    }).catch(() => {
+      const el = modal.querySelector('#dsEstimate');
+      if (el) el.textContent = '浏览器未提供配额信息';
+    });
+  } else {
+    const el = modal.querySelector('#dsEstimate');
+    if (el) el.textContent = '当前浏览器不支持配额查询';
+  }
+
+  const boxes = () => Array.from(modal.querySelectorAll('[data-ds-key]'));
+  const selectedKeys = () => boxes().filter(box => box.checked).map(box => box.dataset.dsKey);
+  const refreshSelected = () => {
+    const keys = selectedKeys();
+    if (!selectedEl) return;
+    if (!keys.length) {
+      selectedEl.textContent = '未选择任何项目';
+      return;
+    }
+    const bytes = usage.rows.filter(row => keys.includes(row.key)).reduce((sum, row) => sum + row.bytes, 0);
+    selectedEl.textContent = `已选 ${keys.length} 项 · ${formatBytes(bytes)}`;
+  };
+  const labelsOf = keys => usage.rows.filter(row => keys.includes(row.key)).map(row => row.label).join('、');
+  let importMode = 'replace';
+
+  modal.querySelector('#dsList')?.addEventListener('change', refreshSelected);
+  modal.querySelector('[data-ds-action="select-all"]')?.addEventListener('click', () => {
+    boxes().forEach(box => { box.checked = true; });
+    refreshSelected();
+  });
+  modal.querySelector('[data-ds-action="invert"]')?.addEventListener('click', () => {
+    boxes().forEach(box => { box.checked = !box.checked; });
+    refreshSelected();
+  });
+  modal.querySelector('[data-ds-action="select-idb"]')?.addEventListener('click', () => {
+    boxes().forEach(box => {
+      const row = usage.rows.find(item => item.key === box.dataset.dsKey);
+      box.checked = !!row && row.store === 'idb';
+    });
+    refreshSelected();
+  });
+  modal.querySelector('[data-ds-action="clear"]')?.addEventListener('click', () => {
+    const keys = selectedKeys();
+    if (!keys.length) {
+      toast('请先勾选要清理的数据', 'info');
+      return;
+    }
+    showConfirm({
+      title: '清理所选数据？',
+      text: `将清空：${labelsOf(keys)}。清理后无法恢复，建议先导出备份。`,
+      confirmText: '确认清理',
+      onConfirm: () => {
+        const cleared = clearDataSpace(keys);
+        toast(`已清理 ${cleared.length} 项数据`, 'success', 3200);
+        closeModal();
+        openDataSpaceModal();
+      }
+    });
+  });
+  modal.querySelector('[data-ds-action="export"]')?.addEventListener('click', () => {
+    const keys = selectedKeys();
+    if (!keys.length) {
+      toast('请先勾选要导出的数据', 'info');
+      return;
+    }
+    if (exportDataSpace(keys)) toast(`已导出 ${keys.length} 项数据`, 'success', 3200);
+  });
+  const startImport = mode => {
+    if (!selectedKeys().length) {
+      toast('请先勾选要导入的数据', 'info');
+      return;
+    }
+    importMode = mode;
+    fileInput?.click();
+  };
+  modal.querySelector('[data-ds-action="import-replace"]')?.addEventListener('click', () => startImport('replace'));
+  modal.querySelector('[data-ds-action="import-merge"]')?.addEventListener('click', () => startImport('merge'));
+  fileInput?.addEventListener('change', event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const keys = selectedKeys();
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const imported = importDataSpace(JSON.parse(String(reader.result || '{}')), keys, importMode);
+        toast(`已${importMode === 'merge' ? '合并' : '覆盖'}导入 ${imported.length} 项数据`, 'success', 3400);
+        closeModal();
+        openDataSpaceModal();
+      } catch (err) {
+        toast(`导入失败：${err.message}`, 'error', 4200);
+      }
+    };
+    reader.readAsText(file);
+    event.target.value = '';
+  });
+  refreshSelected();
 }
 
 /* -------------------------

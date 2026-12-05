@@ -133,6 +133,7 @@ function renderAiView() {
         <div class="ai-chat-head">
           <div><div class="eyebrow">Vision Chat</div><h2>图片分析对话</h2></div>
           <div class="ai-chat-status">${aiStatusHTML()}
+            <button class="btn btn-ghost btn-sm" type="button" data-ai-action="describe">${icon('spark')} 描述生成提示词</button>
             <button class="btn btn-ghost btn-sm" type="button" data-ai-action="settings">${icon('sliders')} API 设置</button>
             <button class="btn btn-ghost btn-sm" type="button" data-ai-action="clear-chat">${icon('trash')} 清空对话</button>
           </div>
@@ -282,6 +283,47 @@ function aiBuildMessages(text) {
     selected
   };
 }
+async function aiRequestContent(messages, maxTokens = 1200) {
+  const extra = aiParseExtraParams();
+  if (extra === null) return null;
+  const body = {
+    model: state.aiConfig.model,
+    messages,
+    max_tokens: maxTokens,
+    ...extra
+  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90000);
+  let response;
+  try {
+    response = await fetch(aiEndpoint(), {
+      method: 'POST',
+      headers: aiHeaders(),
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  const raw = await response.text();
+  if (!response.ok) {
+    let detail = raw.slice(0, 300);
+    try {
+      const parsed = JSON.parse(raw);
+      detail = parsed.error?.message || parsed.message || detail;
+    } catch (err) { /* ignore */ }
+    if (response.status === 401) detail = 'API Key 无效或没有权限。' + detail;
+    throw new Error(`HTTP ${response.status}：${detail}`);
+  }
+  let data;
+  try { data = JSON.parse(raw); }
+  catch (err) { throw new Error('API 返回的不是 JSON，可能是代理地址返回了网页'); }
+  let content = data.choices?.[0]?.message?.content;
+  if (Array.isArray(content)) content = content.map(part => part.text || '').join('\n');
+  content = String(content || '').trim();
+  if (!content) throw new Error('API 没有返回分析文本');
+  return content;
+}
 async function sendAiMessage() {
   if (aiUI.busy) return;
   const input = $('#aiChatInput');
@@ -296,8 +338,7 @@ async function sendAiMessage() {
     openAiSettings();
     return;
   }
-  const extra = aiParseExtraParams();
-  if (extra === null) return;
+  if (aiParseExtraParams() === null) return;
   const selected = aiSelectedImage();
   const userText = text || '请分析这张图片。';
   const apiMessages = aiBuildMessages(userText).messages;
@@ -312,43 +353,8 @@ async function sendAiMessage() {
   const sendBtn = $('[data-ai-action="send"]');
   if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = '分析中…'; }
   try {
-    const messages = apiMessages;
-    const body = {
-      model: state.aiConfig.model,
-      messages,
-      max_tokens: 1200,
-      ...extra
-    };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 90000);
-    let response;
-    try {
-      response = await fetch(aiEndpoint(), {
-        method: 'POST',
-        headers: aiHeaders(),
-        body: JSON.stringify(body),
-        signal: controller.signal
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-    const raw = await response.text();
-    if (!response.ok) {
-      let detail = raw.slice(0, 300);
-      try {
-        const parsed = JSON.parse(raw);
-        detail = parsed.error?.message || parsed.message || detail;
-      } catch (err) { /* ignore */ }
-      if (response.status === 401) detail = 'API Key 无效或没有权限。' + detail;
-      throw new Error(`HTTP ${response.status}：${detail}`);
-    }
-    let data;
-    try { data = JSON.parse(raw); }
-    catch (err) { throw new Error('API 返回的不是 JSON，可能是代理地址返回了网页'); }
-    let content = data.choices?.[0]?.message?.content;
-    if (Array.isArray(content)) content = content.map(part => part.text || '').join('\n');
-    content = String(content || '').trim();
-    if (!content) throw new Error('API 没有返回分析文本');
+    const content = await aiRequestContent(apiMessages, 1200);
+    if (content === null) return;
     const record = {
       id: uid('ana'),
       name: `${aiUI.currentTemplate || '对话分析'} · ${formatDate()}`,
@@ -383,6 +389,108 @@ async function sendAiMessage() {
     const btn = $('[data-ai-action="send"]');
     if (btn) { btn.disabled = false; btn.textContent = '发送'; }
   }
+}
+
+/* -------------------------
+   描述生成提示词
+   ------------------------- */
+const AI_DESCRIBE_SYSTEM = '你是一名 NovelAI 提示词助手。用户会用中文或英文粗略描述想要的画面，请你把它扩写成可直接使用的英文正向提示词。要求：只输出正向提示词，不要输出负向提示词；不要输出画师串，也不要输出 artist: 标签；普通提示词描述人物、动作、服饰、场景、画风与光影，使用 Danbooru 风格英文标签并用逗号分隔；画质提示词只写 masterpiece、best quality、highres、detailed、sharp focus 之类。只返回 JSON：{"normal":"普通提示词","quality":"画质提示词"}';
+function openAiDescribeModal() {
+  if (!aiConfigReady()) {
+    toast('请先在 API 设置中填写 API 地址与模型', 'info', 3200);
+    openAiSettings();
+    return;
+  }
+  const body = `
+    <div class="notice" style="margin-bottom:12px">${icon('info')}<span>用一句话或一段话描述想要的画面，AI 会扩写成英文正向提示词；只生成普通提示词与画质提示词，不输出负向提示词和画师串。</span></div>
+    <div class="field">
+      <label>画面描述</label>
+      <textarea id="aiDescribeInput" class="import-textarea" rows="5" placeholder="例如：雨后的黄昏街道，穿白色连衣裙的少女撑着透明雨伞回头微笑，电影感光影"></textarea>
+    </div>
+    <div class="ai-test-row">
+      <button class="btn btn-soft btn-sm" type="button" id="aiDescribeRun">${icon('spark')} 生成提示词</button>
+      <span class="hint" id="aiDescribeStatus"></span>
+    </div>
+    <div class="field">
+      <label>普通提示词</label>
+      <textarea id="aiDescribeNormal" class="import-textarea" rows="4" placeholder="生成后显示，可继续修改"></textarea>
+    </div>
+    <div class="field">
+      <label>画质提示词</label>
+      <textarea id="aiDescribeQuality" class="import-textarea" rows="2" placeholder="生成后显示，可继续修改"></textarea>
+    </div>
+  `;
+  const modal = openModal({
+    title: '描述生成提示词',
+    subtitle: 'AI 根据你的描述写正向提示词',
+    titleIcon: 'spark',
+    size: 'modal-md',
+    body,
+    footer: `<button class="btn btn-ghost" type="button" data-modal-close="1">关闭</button>
+      <button class="btn btn-soft" type="button" id="aiDescribeCopy">${icon('copy')} 复制</button>
+      <button class="btn btn-primary" type="button" id="aiDescribeApply">${icon('check')} 填入提示词版面</button>`
+  });
+  if (!modal) return;
+  const input = modal.querySelector('#aiDescribeInput');
+  const normalEl = modal.querySelector('#aiDescribeNormal');
+  const qualityEl = modal.querySelector('#aiDescribeQuality');
+  const statusEl = modal.querySelector('#aiDescribeStatus');
+  const runBtn = modal.querySelector('#aiDescribeRun');
+
+  modal.querySelector('#aiDescribeRun')?.addEventListener('click', async () => {
+    const text = String(input?.value || '').trim();
+    if (!text) { toast('请先写一句画面描述', 'info'); input?.focus(); return; }
+    runBtn.disabled = true;
+    if (statusEl) statusEl.textContent = '正在生成…';
+    try {
+      const content = await aiRequestContent([
+        { role: 'system', content: AI_DESCRIBE_SYSTEM },
+        { role: 'user', content: text }
+      ], 1200);
+      if (content === null) return;
+      const fields = splitAnalysisContent(content);
+      if (!fields.normal && !fields.quality) throw new Error('AI 没有返回可用的提示词');
+      if (normalEl) normalEl.value = fields.normal || content;
+      if (qualityEl) qualityEl.value = fields.quality || '';
+      state.analysisRecords.unshift({
+        id: uid('ana'),
+        name: `描述生成 · ${formatDate()}`,
+        type: '描述生成',
+        content,
+        imageThumb: '',
+        createdAt: Date.now()
+      });
+      state.analysisRecords = state.analysisRecords.slice(0, 80);
+      persist();
+      if (statusEl) statusEl.textContent = '已生成，可继续修改后填入版面';
+      toast('提示词已生成', 'success', 3000);
+    } catch (err) {
+      const message = err?.name === 'AbortError'
+        ? '请求超时，请检查 API 地址或网络。'
+        : /Failed to fetch|Load failed|NetworkError/i.test(String(err?.message))
+          ? '请求失败，可能是跨域限制或网络问题。请在 API 设置中填写你自己的代理 / 转发地址。'
+          : (err?.message || '生成失败');
+      if (statusEl) statusEl.textContent = `失败：${message}`;
+      toast(message, 'error', 6200);
+    } finally {
+      runBtn.disabled = false;
+    }
+  });
+
+  modal.querySelector('#aiDescribeCopy')?.addEventListener('click', () => {
+    const text = [normalEl?.value, qualityEl?.value].map(v => String(v || '').trim()).filter(Boolean).join('\n');
+    if (!text) { toast('还没有可复制的内容', 'info'); return; }
+    copyText(text, '提示词已复制');
+  });
+
+  modal.querySelector('#aiDescribeApply')?.addEventListener('click', () => {
+    const normal = String(normalEl?.value || '').trim();
+    const quality = String(qualityEl?.value || '').trim();
+    if (!normal && !quality) { toast('请先生成或填写提示词', 'info'); return; }
+    applyAnalysisToPrompt(JSON.stringify({ normal, quality }));
+  });
+
+  input?.focus();
 }
 
 /* -------------------------
@@ -706,6 +814,7 @@ function onAiClick(event) {
       return;
     }
     if (action === 'add-url') { event.preventDefault(); addAiImageUrl(); return; }
+    if (action === 'describe') { event.preventDefault(); openAiDescribeModal(); return; }
     if (action === 'settings') { event.preventDefault(); openAiSettings(); return; }
     if (action === 'send') { event.preventDefault(); sendAiMessage(); return; }
     if (action === 'clear-chat') {

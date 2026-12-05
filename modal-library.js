@@ -18,15 +18,10 @@ function openSearchModal(query = '') {
   const folderOptions = `<option value="">不加入文件夹</option>` + state.folders.map(folder =>
     `<option value="${esc(folder.id)}" ${folder.id === importFolderId ? 'selected' : ''}>${esc(folder.name)}</option>`
   ).join('');
-  const pageWarning = (location.protocol === 'file:' || (location.protocol.startsWith('http') && location.port !== '8765'))
-    ? `<div class="notice warn" style="margin-bottom:9px">${icon('info')}<span>当前页面不是通过 start.bat 的本地代理打开的。若 Danbooru 搜索失败，请运行 start.bat（需要 Python 3），它会自动用 http://127.0.0.1:8765/ 打开。</span></div>`
-    : '';
-
   const body = `
-    ${pageWarning}
     <div class="search-source-note">
       ${icon('info')}
-      <span><strong>画师与作品实时检索自 Danbooru 公开 API</strong>。NovelAI 的画师标签体系基于 Danbooru；导入时会抓取该标签下 <strong>General 级</strong>作品。若 Danbooru 图片 CDN 在当前网络无法加载，会自动切换 <strong>Safebooru 备用图源</strong>。若浏览器直连失败，请关闭页面并运行项目里的 <strong>start.bat</strong>（本地代理并自动打开），或在「网络设置」配置 CORS 代理。</span>
+      <span><strong>画师与作品实时检索自 Danbooru 公开 API</strong>。NovelAI 的画师标签体系基于 Danbooru；导入时会抓取该标签下 <strong>General 级</strong>作品。图源会自动按 Danbooru → Safebooru → moebooru 顺序切换；若全部失败，可在「网络设置」里配置自己的 CORS 代理。</span>
     </div>
     <div class="search-inline">
       <label class="search-field">
@@ -141,7 +136,7 @@ function openSearchModal(query = '') {
       return;
     }
 
-    const rows = results.map(tag => {
+    const rows = results.map((tag, index) => {
       const rawTag = String(tag.name || '');
       const displayTag = rawTag.replace(/_/g, ' ');
       const existing = findArtistByTag(rawTag);
@@ -160,7 +155,7 @@ function openSearchModal(query = '') {
         : isSafebooru
           ? `https://safebooru.org/index.php?page=post&s=list&tags=${encodeURIComponent(rawTag)}`
           : danbooruTagUrl(rawTag);
-      return `<div class="search-result">
+      return `<div class="search-result" style="--i:${Math.min(index, 14)}">
         <div class="search-thumb tag-avatar">${esc(initial)}</div>
         <div class="search-info">
           <div class="search-name" title="${esc(displayTag)}">${esc(displayTag)}</div>
@@ -220,7 +215,6 @@ function openSearchModal(query = '') {
       tag,
       slug: slugFromTag(tag),
       posts: Number(postCount) || 0,
-      categories: [],
       works,
       covers,
       coverIndex: 0,
@@ -339,7 +333,7 @@ function openDanbooruProxyModal(returnQuery = '') {
       <input id="danbooruProxyInput" type="text" value="${esc(current)}" placeholder="https://your-proxy.example/?url={url}" autofocus>
       <div class="hint">把 <code>{url}</code> 放在模板中，会替换为 URL 编码后的 API 地址。留空则使用直连和内置备用代理；手机或 GitHub Pages 建议填写自己的代理。</div>
     </div>
-    <div class="notice">${icon('info')}<span>本地使用推荐运行 start.bat；GitHub Pages 和手机端没有本地代理，必须依赖可访问的 CORS 代理。代理需把请求原样转发并返回 JSON。</span></div>
+    <div class="notice">${icon('info')}<span>图源会自动按 Danbooru → Safebooru → moebooru 顺序切换，并依次尝试直连与内置公共代理；全部失败时才需要在这里填自己的代理。代理需把请求原样转发并返回 JSON。</span></div>
   `;
   const modal = openModal({
     title: '图源网络设置',
@@ -399,8 +393,8 @@ function openImportModal(initialTab = 'json') {
           <input id="importFileInput" type="file" accept=".json,.csv,.txt,application/json,text/csv" hidden>
         </div>
       </div>
-      <div class="notice" style="margin-bottom:9px">${icon('info')}<span>导入会与现有数据合并：同一画师标签会追加作品，同名的画师串会跳过重复内容。备份文件中的分类会按名称自动对应。</span></div>
-      <div class="import-example">CSV 列顺序：name,tag,works,categories
+      <div class="notice" style="margin-bottom:9px">${icon('info')}<span>导入会与现有数据合并：同一画师标签会追加作品，同名的画师串会跳过重复内容。文件里的 folders / categories 会按名称对应到画师文件夹。完整备份（含提示词库、保存模块、附件）请用「数据空间」的导入。</span></div>
+      <div class="import-example">CSV 列顺序：name,tag,works,folders
 例：
 WLOP,wlop,https://example.com/a.jpg|https://example.com/b.jpg,厚涂|场景
 
@@ -448,8 +442,8 @@ WLOP,wlop,https://example.com/a.jpg|https://example.com/b.jpg,厚涂|场景
   `;
 
   const modal = openModal({
-    title: '导入数据',
-    subtitle: '支持备份 JSON、CSV 与图片链接',
+    title: '导入画师 / 画师串',
+    subtitle: '支持 JSON、CSV 与图片链接；完整备份请用数据空间',
     titleIcon: 'upload',
     size: 'modal-md',
     body,
@@ -527,7 +521,6 @@ WLOP,wlop,https://example.com/a.jpg|https://example.com/b.jpg,厚涂|场景
         tag,
         slug,
         posts: 0,
-        categories: [],
         works,
         covers,
         coverIndex: 0,
@@ -607,17 +600,12 @@ function importBackupData(data) {
   let addedArtists = 0;
   let mergedArtists = 0;
   let addedStrings = 0;
+  /* 旧备份里的「分类」按名称映射到画师文件夹 */
   const categoryMap = new Map();
-
   for (const category of data.categories || []) {
     if (!category?.name) continue;
-    const name = String(category.name).slice(0, 28);
-    let target = state.categories.find(c => c.name.toLowerCase() === name.toLowerCase());
-    if (!target) {
-      target = { id: uid('cat'), name, createdAt: Date.now() };
-      state.categories.push(target);
-    }
-    categoryMap.set(String(category.id), target.id);
+    const folder = ensureFolderByName(category.name);
+    if (folder) categoryMap.set(String(category.id), folder.id);
   }
 
   const mapCats = list => (Array.isArray(list) ? [...new Set(list.map(id => categoryMap.get(String(id))).filter(Boolean))] : []);
@@ -627,34 +615,51 @@ function importBackupData(data) {
     if (!tag) continue;
     const works = normalizeWorks(raw.works);
     const importedCovers = uniqueUrls(raw.covers || []);
-    const categories = mapCats(raw.categories);
+    const folderIds = mapCats(raw.categories);
     const existing = findArtistByTag(tag);
     if (existing) {
       const before = new Set(existing.works.map(w => w.full));
       existing.works.push(...works.filter(w => !before.has(w.full)));
-      existing.categories = [...new Set([...existing.categories, ...categories])];
+      if (folderIds.length) syncArtistFolders(existing.id, [...foldersForArtist(existing.id).map(folder => folder.id), ...folderIds]);
       if (!existing.covers.length && importedCovers.length) existing.covers = importedCovers;
       existing.favorite = existing.favorite || !!raw.favorite;
       mergedArtists++;
     } else {
       const slug = String(raw.slug || slugFromTag(tag));
       const finalCovers = importedCovers.length ? importedCovers : defaultCoversFor(tag, slug, works);
-      state.artists.push({
+      const artist = {
         id: uid('a'),
         name: String(raw.name || tag).slice(0, 64),
         tag,
         slug,
         posts: Number(raw.posts) || 0,
-        categories,
         works,
         covers: finalCovers,
         coverIndex: clamp(parseInt(raw.coverIndex, 10) || 0, 0, Math.max(0, finalCovers.length - 1)),
         favorite: !!raw.favorite,
         source: String(raw.source || 'imported'),
         createdAt: Number(raw.createdAt) || Date.now()
-      });
+      };
+      state.artists.push(artist);
+      if (folderIds.length) syncArtistFolders(artist.id, folderIds);
       addedArtists++;
     }
+  }
+
+  /* 备份里的画师文件夹按名称合并，画师按标签重新对应 */
+  const rawTagById = new Map();
+  for (const raw of data.artists || []) {
+    const tag = normalizeTag(raw?.tag || raw?.name);
+    if (tag) rawTagById.set(String(raw.id), tag);
+  }
+  for (const rawFolder of Array.isArray(data.folders) ? data.folders : []) {
+    const folder = ensureFolderByName(rawFolder?.name);
+    if (!folder) continue;
+    for (const rawId of Array.isArray(rawFolder.artistIds) ? rawFolder.artistIds : []) {
+      const artist = findArtistByTag(rawTagById.get(String(rawId)) || '');
+      if (artist && !folder.artistIds.includes(artist.id)) folder.artistIds.push(artist.id);
+    }
+    folder.updatedAt = Date.now();
   }
 
   const stringIdMap = new Map();
@@ -669,7 +674,6 @@ function importBackupData(data) {
       name,
       content,
       items: normalizeStringItems(raw.items, content),
-      categories: mapCats(raw.categories),
       covers,
       coverIndex: clamp(parseInt(raw.coverIndex, 10) || 0, 0, Math.max(0, covers.length - 1)),
       favorite: !!raw.favorite,
@@ -787,15 +791,14 @@ function importArtistArray(list) {
     const tag = normalizeTag(raw.tag || raw.artist || raw.name);
     if (!tag) continue;
     const name = String(raw.name || tag).slice(0, 64);
-    const categories = Array.isArray(raw.categories)
-      ? raw.categories.map(c => String(c)).map(c => state.categories.find(x => x.name === c || x.id === c)?.id || createCategory(c)?.id).filter(Boolean)
-      : [];
+    const folderNames = [...new Set([...(Array.isArray(raw.folders) ? raw.folders : []), ...(Array.isArray(raw.categories) ? raw.categories : [])].map(item => String(item || '').trim()).filter(Boolean))];
+    const folderIds = folderNames.map(folderName => ensureFolderByName(folderName)?.id).filter(Boolean);
     const rawWorks = Array.isArray(raw.works) ? raw.works : (Array.isArray(raw.images) ? raw.images : (Array.isArray(raw.urls) ? raw.urls : []));
     let works = normalizeWorks(rawWorks);
     let covers = uniqueUrls(Array.isArray(raw.covers) ? raw.covers : (raw.cover ? [raw.cover] : []));
     const existing = findArtistByTag(tag);
     if (!works.length && existing) {
-      existing.categories = [...new Set([...existing.categories, ...categories])];
+      if (folderIds.length) syncArtistFolders(existing.id, [...foldersForArtist(existing.id).map(folder => folder.id), ...folderIds]);
       existing.favorite = existing.favorite || !!raw.favorite;
       merged++;
       continue;
@@ -805,24 +808,25 @@ function importArtistArray(list) {
       const before = new Set(existing.works.map(w => w.full));
       existing.works.push(...works.filter(w => !before.has(w.full)));
       existing.covers = uniqueUrls([...existing.covers, ...covers]);
-      existing.categories = [...new Set([...existing.categories, ...categories])];
+      if (folderIds.length) syncArtistFolders(existing.id, [...foldersForArtist(existing.id).map(folder => folder.id), ...folderIds]);
       existing.favorite = existing.favorite || !!raw.favorite;
       merged++;
     } else {
-      state.artists.push({
+      const artist = {
         id: uid('a'),
         name,
         tag,
         slug: String(raw.slug || slugFromTag(tag)),
         posts: Number(raw.posts) || 0,
-        categories,
         works,
         covers,
         coverIndex: 0,
         favorite: !!raw.favorite,
         source: 'imported',
         createdAt: Date.now()
-      });
+      };
+      state.artists.push(artist);
+      if (folderIds.length) syncArtistFolders(artist.id, folderIds);
       added++;
     }
   }
@@ -868,7 +872,7 @@ function importCsvText(text) {
   const nameIdx = hasHeader ? indexOf(['name', '名称']) : 0;
   const tagIdx = hasHeader ? indexOf(['tag', '标签', 'artist']) : 1;
   const worksIdx = hasHeader ? indexOf(['works', 'images', 'urls', '作品', '图片']) : 2;
-  const catsIdx = hasHeader ? indexOf(['categories', 'category', '分类']) : 3;
+  const catsIdx = hasHeader ? indexOf(['folders', 'folder', 'categories', 'category', '分类', '文件夹']) : 3;
   const dataRows = hasHeader ? rows.slice(1) : rows;
   const artists = [];
 
@@ -877,74 +881,11 @@ function importCsvText(text) {
     if (!tag) continue;
     const name = (row[nameIdx] || tag).trim();
     const works = (row[worksIdx] || '').split(/[|;\n]/).map(s => s.trim()).filter(Boolean);
-    const categories = (row[catsIdx] || '').split(/[|;、]/).map(s => s.trim()).filter(Boolean);
-    const categoryIds = categories.map(c => state.categories.find(x => x.name === c)?.id || createCategory(c)?.id).filter(Boolean);
-    artists.push({ name, tag, works, categories: categoryIds });
+    const folders = (row[catsIdx] || '').split(/[|;、]/).map(s => s.trim()).filter(Boolean);
+    artists.push({ name, tag, works, folders });
   }
   if (!artists.length) return { ok: false, message: 'CSV 中没有识别到画师标签' };
   return importArtistArray(artists);
-}
-
-/* -------------------------
-   Category dialogs
-   ------------------------- */
-function openCategoryModal(editId = '') {
-  const category = editId ? getCategory(editId) : null;
-  const body = `
-    <div class="field">
-      <label for="categoryNameInput">分类名称</label>
-      <input id="categoryNameInput" type="text" value="${esc(category?.name || '')}" placeholder="例如 厚涂" maxlength="28" autofocus>
-      <div class="hint">分类可同时用于画师与画师串，支持多选。</div>
-    </div>
-  `;
-  const modal = openModal({
-    title: category ? '重命名分类' : '新建分类',
-    subtitle: category ? '修改后，画师与画师串中的引用会保留' : '给画师和画师串一个共同的归属',
-    titleIcon: 'folder',
-    size: 'modal-sm',
-    body,
-    footer: `<button class="btn btn-ghost" type="button" data-modal-close="1">取消</button>
-      <button class="btn btn-primary" type="button" id="saveCategoryBtn">${icon('check')} ${category ? '保存' : '创建'}</button>`
-  });
-  if (!modal) return;
-  const input = modal.querySelector('#categoryNameInput');
-  const save = () => {
-    const name = input?.value.trim();
-    if (!name) { input?.focus(); return; }
-    const duplicate = state.categories.find(c => c.name.toLowerCase() === name.toLowerCase() && c.id !== category?.id);
-    if (duplicate) { toast('已经有同名分类了', 'info'); return; }
-    if (category) {
-      category.name = name.slice(0, 28);
-      persist();
-      renderAll();
-      closeModal();
-      toast('分类已重命名', 'success');
-    } else {
-      const created = createCategory(name);
-      if (!created) return;
-      persist();
-      renderAll();
-      closeModal();
-      toast(`已新建分类「${created.name}」`, 'success');
-    }
-  };
-  modal.querySelector('#saveCategoryBtn')?.addEventListener('click', save);
-  input?.addEventListener('keydown', event => {
-    if (event.key === 'Enter') { event.preventDefault(); save(); }
-  });
-}
-
-function confirmDeleteCategory(id) {
-  const category = getCategory(id);
-  if (!category) return;
-  const artistCount = state.artists.filter(a => a.categories.includes(id)).length;
-  const stringCount = state.strings.filter(s => s.categories.includes(id)).length;
-  showConfirm({
-    title: `删除分类「${category.name}」？`,
-    text: `分类会被移除；${artistCount} 位画师和 ${stringCount} 条画师串会变为「未分类」，但内容不会删除。`,
-    confirmText: '删除分类',
-    onConfirm: () => deleteCategoryById(id)
-  });
 }
 
 /* -------------------------
@@ -957,9 +898,9 @@ function openHelpModal() {
       <h3>${icon('spark')} 快速上手</h3>
       <ol class="help-steps">
         <li>点击顶部的「检索」搜索 Danbooru 画师，或到「画师库」右上角手动添加；导入时会自动抓取 General 级作品。</li>
-        <li>进入画师详情，上传本地封面、从作品设为封面，并把画师放进一个或多个分类。</li>
+        <li>进入画师详情，上传本地封面、从作品设为封面，并把画师放进一个或多个文件夹。</li>
         <li>在「画师串」里新建组合，支持增删标签、上下移动和 <code>1.1::tag::</code> 权重。</li>
-        <li>到「随机抓取」选择分类范围，设置数量与是否组合，生成后一键复制。</li>
+        <li>到「随机抓取」选择文件夹范围，设置数量与是否组合，生成后一键复制。</li>
       </ol>
     </div>
 
@@ -969,7 +910,7 @@ function openHelpModal() {
       <ul>
         <li>搜索栏只检索 Danbooru 的 Artist 分类标签，以英文 / 罗马音为主，支持名称与别名匹配；中文或日文昵称可能无法直接命中。</li>
         <li>导入时最多保留 30 张 Danbooru 作品或 100 张 Safebooru 备用图片；都失败时可在画师详情里点击「抓取作品」重试，或手动添加链接。</li>
-        <li>推荐运行项目里的 start.bat，通过本机只读代理访问 Danbooru；如果仍然失败，可在检索窗口的「网络设置」里配置自己的 CORS 代理，或使用图片链接 / JSON / CSV 导入与 Safebooru 备用脚本。</li>
+        <li>图源会自动按 Danbooru → Safebooru → moebooru 顺序切换，并依次尝试直连与内置公共代理；全部失败时可在检索窗口的「网络设置」里配置自己的 CORS 代理，或使用图片链接 / JSON / CSV 导入与 Safebooru 备用脚本。</li>
       </ul>
       <div class="help-links">
         <a href="https://danbooru.donmai.us" target="_blank" rel="noopener noreferrer">${icon('external')} Danbooru</a>
@@ -987,7 +928,7 @@ function openHelpModal() {
     <div class="help-section">
       <h3>${icon('pin')} 锁定、保持与随机</h3>
       <p>在画师串卡片上点击图钉，会把它设为「当前保持」，并在随机生成时作为固定前缀拼入每条结果。可以锁定多条串；最近锁定的会成为当前保持。</p>
-      <p>随机范围只统计分类中的画师；不选择任何分类时，从全部画师中抽取。关闭「组合多个画师」后，每条结果只抽 1 位画师。</p>
+      <p>随机范围只统计所选文件夹中的画师；不选择任何文件夹时，从全部画师中抽取。关闭「组合多个画师」后，每条结果只抽 1 位画师。</p>
     </div>
 
     <div class="help-section">
@@ -1003,7 +944,7 @@ function openHelpModal() {
 
     <div class="help-section">
       <h3>${icon('layers')} 数据与备份</h3>
-      <p>所有画师、画师串、分类、封面都保存在浏览器 localStorage 中，不会上传服务器。上传的封面会自动压缩到 1000px 内，但 localStorage 容量有限（约 5MB）；建议定期用顶部「导出」备份 JSON。</p>
+      <p>所有画师、画师串、文件夹、封面都保存在本机浏览器中，不会上传服务器。小配置（AI 地址、格式、草稿）存在 localStorage（约 5MB 上限），画师库、图片、提示词库与存档存在 IndexedDB（容量跟磁盘走）。上传的封面会自动压缩到 1000px 内；可在侧栏「数据空间」查看各类占用、勾选清理或只导出部分数据。</p>
       <p>导入备份会与现有数据合并；换浏览器或设备时，请先导出再导入。</p>
       <div class="credit-card"><strong>数据来源：</strong>画师与作品来自 Danbooru 公开 API；NovelAI 画师标签体系基于 Danbooru。作品与图片版权归原作者所有，本工具仅用于本地整理与提示词参考。</div>
     </div>

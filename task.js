@@ -1,6 +1,5 @@
 /* =========================================================
-   Task tools: string analysis/import, snippets, years,
-   auto-categorize, large editor
+   Task tools: string analysis/import, snippets, large editor
    ========================================================= */
 
 const SNIPPET_KINDS = {
@@ -8,8 +7,7 @@ const SNIPPET_KINDS = {
   artists: '画师模块',
   string: '画师串',
   quality: '画质提示词',
-  weights: '权重文本',
-  year: '年份方案'
+  weights: '权重文本'
 };
 
 function detectStringFormat(raw) {
@@ -369,7 +367,7 @@ function openStringImportModal(mode = 'library') {
         if (findArtistByTag(item.tag)) continue;
         state.artists.push({
           id: uid('a'), name: item.tag, tag: item.tag, slug: slugFromTag(item.tag),
-          posts: 0, categories: [], works: [], covers: [], coverIndex: 0,
+          posts: 0, works: [], covers: [], coverIndex: 0,
           favorite: false, source: 'manual', createdAt: Date.now()
         });
         added++;
@@ -392,7 +390,7 @@ function openStringImportModal(mode = 'library') {
         if (item.plain || findArtistByTag(item.tag)) continue;
         state.artists.push({
           id: uid('a'), name: item.tag, tag: item.tag, slug: slugFromTag(item.tag),
-          posts: 0, categories: [], works: [], covers: [], coverIndex: 0,
+          posts: 0, works: [], covers: [], coverIndex: 0,
           favorite: false, source: 'manual', createdAt: Date.now()
         });
         addedArtists++;
@@ -401,7 +399,7 @@ function openStringImportModal(mode = 'library') {
       if (state.strings.some(str => str.content === content)) continue;
       state.strings.push({
         id: uid('s'), name: blocks[i].name || `导入串 ${formatTime()}`,
-        content, items, categories: [],
+        content, items,
         covers: [], coverIndex: 0,
         favorite: mode === 'favorite', locked: false, createdAt: Date.now()
       });
@@ -451,12 +449,6 @@ function openLargeStringEditor() {
    Prompt snippets
    ------------------------- */
 function snippetContentForKind(kind) {
-  if (kind === 'year') {
-    return JSON.stringify({
-      yearEnabled: promptDraft().yearEnabled,
-      yearRules: promptDraft().yearRules
-    });
-  }
   return promptDraft()[kind] || '';
 }
 function openSnippetEditor(kind = 'normal', content = '', existing = null) {
@@ -502,18 +494,7 @@ function openSnippetEditor(kind = 'normal', content = '', existing = null) {
 }
 function insertSnippet(snippet) {
   if (snippet.kind === 'year') {
-    try {
-      const data = JSON.parse(snippet.content || '{}');
-      const draft = promptDraft();
-      pushPromptUndo();
-      draft.yearEnabled = !!data.yearEnabled;
-      draft.yearRules = Array.isArray(data.yearRules) ? data.yearRules : [];
-      schedulePromptPersist(true);
-      renderAll();
-      toast('年份方案已载入', 'success');
-    } catch (err) {
-      toast('年份方案片段格式无效', 'error');
-    }
+    toast('年份方案功能已移除，这条旧片段可以删除', 'info', 3600);
     return;
   }
   const field = ['normal', 'artists', 'string', 'quality', 'weights'].includes(snippet.kind) ? snippet.kind : 'normal';
@@ -542,7 +523,7 @@ function openPromptSnippets(filterKind = '') {
   `;
   const modal = openModal({
     title: '提示词片段',
-    subtitle: '普通提示词 / 画质 / 画师串 / 年份方案独立收藏',
+    subtitle: '普通提示词 / 画质 / 画师串独立收藏',
     titleIcon: 'layers',
     size: 'modal-md',
     body,
@@ -614,300 +595,6 @@ function openPromptSnippets(filterKind = '') {
 }
 
 /* -------------------------
-   Years
-   ------------------------- */
-function promptYearTags() {
-  return uniqueBy(parseStringItemsText(promptDraft().string || ''), item => tagKey(item.tag));
-}
-function yearRangeFromPosts(posts, kind) {
-  const years = [];
-  for (const post of posts || []) {
-    let time = post.created_at;
-    if (kind === 'safebooru') time = post.change ? Number(post.change) * 1000 : null;
-    if (!time) continue;
-    const year = new Date(time).getFullYear();
-    if (Number.isFinite(year)) years.push(year);
-  }
-  if (!years.length) return null;
-  return { from: Math.min(...years), to: Math.max(...years) };
-}
-async function fetchYearSuggestions(tags) {
-  const suggestions = {};
-  await Promise.all(tags.slice(0, 10).map(async item => {
-    try {
-      const posts = await fetchDanbooruPosts(item.tag, 100);
-      const range = yearRangeFromPosts(posts, 'danbooru');
-      if (range) { suggestions[tagKey(item.tag)] = { ...range, source: 'danbooru' }; return; }
-    } catch (err) { /* ignore */ }
-    try {
-      const posts = await fetchSafebooruPosts(item.tag, 100);
-      const range = yearRangeFromPosts(posts, 'safebooru');
-      if (range) suggestions[tagKey(item.tag)] = { ...range, source: 'safebooru' };
-    } catch (err) { /* ignore */ }
-  }));
-  return suggestions;
-}
-async function fetchAiYearSuggestions(tags) {
-  const data = await taskAiJson('请为以下画师给出大致的活跃年份范围。返回 JSON：{"artists":[{"tag":"画师名","from":2015,"to":2024}]}。只返回 JSON。画师：' + tags.map(item => item.tag).join(', '));
-  const map = {};
-  for (const item of Array.isArray(data.artists) ? data.artists : []) {
-    const tag = normalizeTag(item.tag || '');
-    const from = Number(item.from) || null;
-    const to = Number(item.to) || null;
-    if (tag && (from || to)) map[tagKey(tag)] = { from, to, source: 'ai' };
-  }
-  return map;
-}
-async function openYearAutoPreview(mode) {
-  const tags = promptYearTags();
-  if (!tags.length) { toast('先在画师串模块插入画师', 'info'); return; }
-  toast(mode === 'ai' ? '正在请求 AI 年份建议…' : '正在分析画师年份，可能需要一些时间…', 'info', 3200);
-  let suggestions = {};
-  try {
-    suggestions = mode === 'ai' ? await fetchAiYearSuggestions(tags) : await fetchYearSuggestions(tags);
-  } catch (err) {
-    toast(`年份分析失败：${err.message}`, 'error', 4200);
-    return;
-  }
-  if (!Object.keys(suggestions).length) {
-    toast('没有获取到年份建议，可手动填写', 'info');
-    return;
-  }
-  const existing = new Map((promptDraft().yearRules || []).map(rule => [tagKey(rule.tag), rule]));
-  const modal = openModal({
-    title: mode === 'ai' ? 'AI 年份建议' : '自动分析年份',
-    subtitle: '建议不会静默覆盖手动设置，确认后再应用',
-    titleIcon: 'clock',
-    size: 'modal-md',
-    body: `<div class="year-suggestion-list">${tags.map(item => {
-      const key = tagKey(item.tag);
-      const suggestion = suggestions[key];
-      if (!suggestion) return '';
-      const manual = existing.get(key);
-      const checked = !manual;
-      return `<label class="year-suggestion-row">
-        <input type="checkbox" data-year-apply="${esc(key)}" ${checked ? 'checked' : ''}>
-        <strong>${esc(item.tag)}</strong>
-        <span>${suggestion.from || '?'} — ${suggestion.to || '?'}</span>
-        <small>${manual ? `已有手动 ${manual.from || '?'}–${manual.to || '?'}` : suggestion.source === 'ai' ? 'AI 建议' : suggestion.source}</small>
-      </label>`;
-    }).join('')}</div>`,
-    footer: `<button class="btn btn-ghost" type="button" data-modal-close="1">取消</button>
-      <button class="btn btn-primary" type="button" id="applyYearSuggestionsBtn">${icon('check')} 应用选中建议</button>`
-  });
-  if (!modal) return;
-  modal.querySelector('#applyYearSuggestionsBtn')?.addEventListener('click', () => {
-    const draft = promptDraft();
-    const rules = new Map((draft.yearRules || []).map(rule => [tagKey(rule.tag), rule]));
-    modal.querySelectorAll('[data-year-apply]').forEach(input => {
-      if (!input.checked) return;
-      const key = input.dataset.yearApply;
-      const suggestion = suggestions[key];
-      const tag = tags.find(item => tagKey(item.tag) === key)?.tag || key;
-      if (!suggestion) return;
-      rules.set(key, { tag, from: suggestion.from, to: suggestion.to });
-      state.artistYearLimits[key] = { ...suggestion, updatedAt: Date.now() };
-    });
-    draft.yearRules = [...rules.values()];
-    draft.yearEnabled = true;
-    persist();
-    closeModal();
-    renderAll();
-    toast('年份建议已应用', 'success');
-  });
-}
-function saveYearSnippet() {
-  openSnippetEditor('year', snippetContentForKind('year'));
-}
-function yearRuleAllowsArtist(artist) {
-  const draft = promptDraft();
-  if (!draft.yearEnabled) return true;
-  const rule = (draft.yearRules || []).find(entry => tagKey(entry.tag) === tagKey(artist.tag));
-  if (!rule) return true;
-  const known = state.artistYearLimits[tagKey(artist.tag)];
-  if (!known) return true;
-  return (!rule.from || !known.to || known.to >= rule.from) && (!rule.to || !known.from || known.from <= rule.to);
-}
-function validateYearLimitsForRandom() {
-  const draft = promptDraft();
-  if (!draft.yearEnabled) return true;
-  const invalid = (draft.yearRules || []).filter(rule => rule.from && rule.to && Number(rule.from) > Number(rule.to));
-  if (invalid.length) {
-    toast(`年份规则有误：${invalid.map(rule => rule.tag).join('、')} 的起始年大于结束年`, 'error', 5000);
-    return false;
-  }
-  const locked = state.strings.filter(str => str.locked);
-  const conflicts = [];
-  for (const str of locked) {
-    for (const item of stringItems(str)) {
-      const rule = (draft.yearRules || []).find(entry => tagKey(entry.tag) === tagKey(item.tag));
-      const known = state.artistYearLimits[tagKey(item.tag)];
-      if (rule && known && rule.from && rule.to && (rule.to < known.from || rule.from > known.to)) {
-        conflicts.push(`${item.tag}（${rule.from}-${rule.to}）`);
-      }
-    }
-  }
-  if (conflicts.length) {
-    toast(`锁定画师串与年份条件冲突：${conflicts.join('、')}；已保留锁定项，请手动确认`, 'error', 6000);
-    return false;
-  }
-  return true;
-}
-
-/* -------------------------
-   Auto categorize
-   ------------------------- */
-function stringSourceKinds(str) {
-  return uniqueBy(getLinkedArtists(str).map(artist => artist.source || 'manual'), value => value);
-}
-function stringYearRange(str) {
-  const ranges = [];
-  for (const item of stringItems(str)) {
-    const known = state.artistYearLimits[tagKey(item.tag)];
-    if (known && (known.from || known.to)) ranges.push(known);
-  }
-  if (!ranges.length) return null;
-  return { from: Math.min(...ranges.map(range => range.from || range.to)), to: Math.max(...ranges.map(range => range.to || range.from)) };
-}
-function stringItemTagsText(str) {
-  return stringItems(str).map(item => item.tag).join(' ');
-}
-function ruleMatchesString(rule, str) {
-  const text = `${str.name} ${str.content} ${stringItemTagsText(str)}`.toLowerCase();
-  if (rule.field === 'keyword') return text.includes(String(rule.value || '').toLowerCase());
-  if (rule.field === 'format') return detectStringFormat(str.content).toLowerCase().includes(String(rule.value || '').toLowerCase());
-  if (rule.field === 'source') return stringSourceKinds(str).some(source => source.toLowerCase().includes(String(rule.value || '').toLowerCase()));
-  if (rule.field === 'year') {
-    const range = stringYearRange(str);
-    if (!range) return false;
-    return (!rule.from || range.to >= rule.from) && (!rule.to || range.from <= rule.to);
-  }
-  return false;
-}
-function openAutoCategorizeModal(scope = 'all') {
-  const categoryOptions = state.categories.map(cat => `<option value="${esc(cat.id)}">${esc(cat.name)}</option>`).join('');
-  const body = `
-    <div class="notice" style="margin-bottom:8px">${icon('info')}<span>自动分类只添加分类，不删除或覆盖已有手动分类。先预览，确认后应用。</span></div>
-    <div class="template-toolbar">
-      <label class="mini-field">范围<select id="autoCatScope"><option value="all" ${scope === 'all' ? 'selected' : ''}>全部画师串</option><option value="favorites" ${scope === 'favorites' ? 'selected' : ''}>收藏画师串</option></select></label>
-      <button class="btn btn-soft btn-sm" type="button" id="addAutoRuleBtn">${icon('plus')} 添加规则</button>
-      <button class="btn btn-primary btn-sm" type="button" id="previewAutoBtn">${icon('search')} 预览分类</button>
-    </div>
-    <div id="autoRuleList" class="auto-rule-list"></div>
-    <div id="autoCatPreview" class="auto-cat-preview"></div>
-  `;
-  const modal = openModal({
-    title: '自动分类画师串',
-    subtitle: '按关键词、格式、来源或年份规则归类',
-    titleIcon: 'folder',
-    size: 'modal-md',
-    body,
-    footer: `<button class="btn btn-ghost" type="button" data-modal-close="1">取消</button>
-      <button class="btn btn-primary" type="button" id="applyAutoCatBtn">${icon('check')} 应用预览结果</button>`
-  });
-  if (!modal) return;
-  let rules = state.autoCategoryRules.map(rule => ({ ...rule }));
-  let matches = [];
-  const rulesEl = modal.querySelector('#autoRuleList');
-  const previewEl = modal.querySelector('#autoCatPreview');
-  const renderRules = () => {
-    rulesEl.innerHTML = rules.length ? rules.map((rule, index) => `
-      <div class="auto-rule-row">
-        <input type="text" value="${esc(rule.name)}" data-rule-name="${index}" placeholder="规则名">
-        <select data-rule-field="${index}">
-          <option value="keyword" ${rule.field === 'keyword' ? 'selected' : ''}>名称关键词</option>
-          <option value="format" ${rule.field === 'format' ? 'selected' : ''}>格式类型</option>
-          <option value="source" ${rule.field === 'source' ? 'selected' : ''}>来源</option>
-          <option value="year" ${rule.field === 'year' ? 'selected' : ''}>年份范围</option>
-        </select>
-        <input type="text" value="${esc(rule.value)}" data-rule-value="${index}" placeholder="关键词 / 格式 / 来源">
-        <input type="number" value="${rule.from || ''}" data-rule-from="${index}" placeholder="起始年">
-        <input type="number" value="${rule.to || ''}" data-rule-to="${index}" placeholder="结束年">
-        <select data-rule-category="${index}">${categoryOptions}</select>
-        <button class="icon-btn" type="button" data-rule-remove="${index}">${icon('trash')}</button>
-      </div>
-    `).join('') : '<div class="hint">还没有自动分类规则。</div>';
-    rulesEl.querySelectorAll('[data-rule-category]').forEach(select => {
-      const index = Number(select.dataset.ruleCategory);
-      if (rules[index]) select.value = rules[index].categoryId;
-    });
-  };
-  const readRules = () => {
-    rulesEl.querySelectorAll('[data-rule-name]').forEach(input => {
-      const index = Number(input.dataset.ruleName);
-      if (rules[index]) rules[index].name = input.value.trim() || rules[index].name;
-    });
-    rulesEl.querySelectorAll('[data-rule-field]').forEach(select => {
-      const index = Number(select.dataset.ruleField);
-      if (rules[index]) rules[index].field = select.value;
-    });
-    rulesEl.querySelectorAll('[data-rule-value]').forEach(input => {
-      const index = Number(input.dataset.ruleValue);
-      if (rules[index]) rules[index].value = input.value.trim();
-    });
-    rulesEl.querySelectorAll('[data-rule-from]').forEach(input => {
-      const index = Number(input.dataset.ruleFrom);
-      if (rules[index]) rules[index].from = Number(input.value) || null;
-    });
-    rulesEl.querySelectorAll('[data-rule-to]').forEach(input => {
-      const index = Number(input.dataset.ruleTo);
-      if (rules[index]) rules[index].to = Number(input.value) || null;
-    });
-    rulesEl.querySelectorAll('[data-rule-category]').forEach(select => {
-      const index = Number(select.dataset.ruleCategory);
-      if (rules[index]) rules[index].categoryId = select.value;
-    });
-  };
-  modal.querySelector('#addAutoRuleBtn')?.addEventListener('click', () => {
-    readRules();
-    rules.push({ id: uid('rule'), name: `规则 ${rules.length + 1}`, field: 'keyword', value: '', from: null, to: null, categoryId: state.categories[0]?.id || '', createdAt: Date.now() });
-    renderRules();
-  });
-  rulesEl.addEventListener('click', event => {
-    const remove = event.target.closest('[data-rule-remove]');
-    if (!remove) return;
-    readRules();
-    rules.splice(Number(remove.dataset.ruleRemove), 1);
-    renderRules();
-  });
-  modal.querySelector('#previewAutoBtn')?.addEventListener('click', () => {
-    readRules();
-    const targetScope = modal.querySelector('#autoCatScope')?.value;
-    const list = targetScope === 'favorites' ? state.strings.filter(str => str.favorite) : state.strings;
-    matches = [];
-    for (const str of list) {
-      const cats = new Set();
-      for (const rule of rules) {
-        if (rule.categoryId && ruleMatchesString(rule, str)) cats.add(rule.categoryId);
-      }
-      const add = [...cats].filter(id => !str.categories.includes(id));
-      if (add.length) matches.push({ str, add });
-    }
-    previewEl.innerHTML = matches.length ? matches.map((match, index) => `
-      <label class="auto-match-row">
-        <input type="checkbox" data-auto-match="${index}" checked>
-        <strong>${esc(match.str.name)}</strong>
-        <span>${match.add.map(id => esc(getCategory(id)?.name || '')).filter(Boolean).join(' / ')}</span>
-      </label>
-    `).join('') : `<div class="hint">没有匹配到需要新增分类的画师串。</div>`;
-  });
-  modal.querySelector('#applyAutoCatBtn')?.addEventListener('click', () => {
-    if (!matches.length) { toast('请先预览分类', 'info'); return; }
-    const selected = [...previewEl.querySelectorAll('[data-auto-match]:checked')].map(input => matches[Number(input.dataset.autoMatch)]);
-    if (!selected.length) { toast('没有选择要应用的项目', 'info'); return; }
-    for (const match of selected) {
-      match.str.categories = [...new Set([...match.str.categories, ...match.add])];
-    }
-    state.autoCategoryRules = rules.map(rule => ({ ...rule, id: rule.id || uid('rule'), createdAt: rule.createdAt || Date.now() }));
-    persist();
-    closeModal();
-    renderAll();
-    toast(`已为 ${selected.length} 条画师串添加自动分类`, 'success');
-  });
-  renderRules();
-}
-
-/* -------------------------
    Task events
    ------------------------- */
 function onTaskClick(event) {
@@ -941,30 +628,6 @@ function onTaskClick(event) {
       return;
     }
   }
-  const yearAction = target.closest('[data-prompt-year-action]')?.dataset.promptYearAction;
-  if (yearAction) {
-    event.preventDefault();
-    if (yearAction === 'auto') openYearAutoPreview('local');
-    else if (yearAction === 'ai') openYearAutoPreview('ai');
-    else if (yearAction === 'clear') {
-      showConfirm({
-        title: '清空年份规则？', text: '只清空逐画师年份限制，不影响画师串。', confirmText: '清空年份',
-        onConfirm: () => {
-          promptDraft().yearRules = [];
-          persist();
-          renderAll();
-        }
-      });
-    } else if (yearAction === 'snippet') {
-      saveYearSnippet();
-    }
-    return;
-  }
-  if (target.closest('[data-action="open-auto-categorize"]')) {
-    event.preventDefault();
-    openAutoCategorizeModal(target.closest('[data-auto-scope]')?.dataset.autoScope || 'all');
-    return;
-  }
   if (target.closest('[data-action="open-string-import"]')) {
     event.preventDefault();
     const actionEl = target.closest('[data-action="open-string-import"]');
@@ -983,34 +646,4 @@ function onTaskClick(event) {
     else openLargeStringEditor();
   }
 }
-function onTaskChange(event) {
-  const target = event.target;
-  if (target.matches('[data-prompt-year-enable]')) {
-    pushPromptUndo();
-    promptDraft().yearEnabled = !!target.checked;
-    persist();
-    renderContent();
-    return;
-  }
-  if (target.matches('[data-year-from], [data-year-to]')) {
-    const tag = target.dataset.yearTag;
-    if (!tag) return;
-    const key = tagKey(tag);
-    const row = target.closest('.year-row');
-    const from = Number(row?.querySelector('[data-year-from]')?.value) || null;
-    const to = Number(row?.querySelector('[data-year-to]')?.value) || null;
-    if (from && to && from > to) {
-      toast(`「${tag}」起始年不能大于结束年`, 'error', 3600);
-      return;
-    }
-    const draft = promptDraft();
-    const rules = new Map((draft.yearRules || []).map(rule => [tagKey(rule.tag), rule]));
-    if (!from && !to) rules.delete(key);
-    else rules.set(key, { tag, from, to });
-    draft.yearRules = [...rules.values()];
-    if (from || to) state.artistYearLimits[key] = { from, to, source: 'manual', updatedAt: Date.now() };
-    persist();
-  }
-}
 document.addEventListener('click', onTaskClick);
-document.addEventListener('change', onTaskChange);

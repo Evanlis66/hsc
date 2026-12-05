@@ -3,10 +3,6 @@
    ========================================================= */
 
 const featureUI = {
-  favSelection: new Set(),
-  favSearch: '',
-  favCategory: 'all',
-  favRandomCombine: true,
   promptUndo: [],
   promptRedo: [],
   promptLastUndoAt: 0,
@@ -17,7 +13,6 @@ const featureUI = {
 function updateTopChrome() {
   const nameEl = $('#topFormatName');
   if (nameEl) nameEl.textContent = currentFormatName().replace(/^格式\s*[A-C]\s*·\s*/, '');
-  if ($('#favoritesDrawer')) renderFavoritesDrawer();
 }
 
 /* -------------------------
@@ -288,282 +283,6 @@ function openStringWeights(id) {
 }
 
 /* -------------------------
-   Favorites drawer
-   ------------------------- */
-function favoriteItems() {
-  const artists = state.artists.filter(artist => artist.favorite).map(artist => ({
-    key: `artist:${artist.id}`, kind: 'artist', item: artist
-  }));
-  const strings = state.strings.filter(str => str.favorite).map(str => ({
-    key: `string:${str.id}`, kind: 'string', item: str
-  }));
-  return [...artists, ...strings];
-}
-function favoriteVisibleItems() {
-  const query = featureUI.favSearch.trim().toLowerCase();
-  return favoriteItems().filter(entry => {
-    if (featureUI.favCategory !== 'all') {
-      const cats = entry.item.categories || [];
-      if (featureUI.favCategory === 'uncategorized') {
-        if (cats.length) return false;
-      } else if (!cats.includes(featureUI.favCategory)) return false;
-    }
-    if (!query) return true;
-    const item = entry.item;
-    const text = entry.kind === 'artist'
-      ? `${item.name} ${item.tag} ${categorySearchText(item)}`
-      : `${item.name} ${stringOutput(item)} ${stringItems(item).map(part => part.tag).join(' ')} ${categorySearchText(item)}`;
-    return text.toLowerCase().includes(query);
-  });
-}
-function favoriteRowHTML(entry) {
-  const { key, kind, item } = entry;
-  const selected = featureUI.favSelection.has(key);
-  const cover = kind === 'artist' ? artistCover(item) : (stringCover(item) || (getLinkedArtists(item)[0] ? artistCover(getLinkedArtists(item)[0]) : ''));
-  const cats = (item.categories || []).map(id => getCategory(id)?.name).filter(Boolean).join(' · ') || '未分类';
-  const preview = kind === 'artist' ? item.tag : stringOutput(item);
-  const initial = (item.name || '?').trim().charAt(0).toUpperCase();
-  return `<div class="fav-row ${selected ? 'is-selected' : ''}" data-fav-key="${esc(key)}">
-    <label class="fav-check"><input type="checkbox" data-fav-select="${esc(key)}" ${selected ? 'checked' : ''}></label>
-    <div class="fav-cover">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span>${esc(initial)}</span>`}</div>
-    <div class="fav-info">
-      <div class="fav-title"><span class="fav-type ${kind}">${kind === 'artist' ? '画师' : '画师串'}</span><strong>${esc(item.name)}</strong></div>
-      <div class="fav-preview" title="${esc(preview)}">${esc(preview)}</div>
-      <div class="fav-meta">${esc(cats)} · ${kind === 'string' ? esc(currentFormatName()) : `${item.works?.length || 0} 张图`}</div>
-    </div>
-    <div class="fav-actions">
-      <button class="icon-btn" type="button" data-fav-open="${esc(key)}" title="打开">${icon('external')}</button>
-      <button class="icon-btn" type="button" data-fav-unfavorite="${esc(key)}" title="取消收藏">${icon('heart-fill')}</button>
-    </div>
-  </div>`;
-}
-function renderFavoritesDrawer() {
-  const drawer = $('#favoritesDrawer');
-  if (!drawer) return;
-  const visible = favoriteVisibleItems();
-  const allKeys = visible.map(entry => entry.key);
-  const allSelected = allKeys.length > 0 && allKeys.every(key => featureUI.favSelection.has(key));
-  const selectedCount = featureUI.favSelection.size;
-  const categoryOptions = `<option value="all">全部分类</option><option value="uncategorized" ${featureUI.favCategory === 'uncategorized' ? 'selected' : ''}>未分类</option>` +
-    state.categories.map(category => `<option value="${esc(category.id)}" ${featureUI.favCategory === category.id ? 'selected' : ''}>${esc(category.name)}</option>`).join('');
-  drawer.innerHTML = `
-    <div class="fav-backdrop" data-fav-close></div>
-    <aside class="fav-panel" aria-label="收藏夹">
-      <div class="fav-head">
-        <div><div class="eyebrow">Favorites</div><h2>收藏夹</h2></div>
-        <button class="icon-btn" type="button" data-fav-close aria-label="关闭收藏夹">${icon('close')}</button>
-      </div>
-      <div class="fav-filters">
-        <label class="search-field">${icon('search')}<input id="favSearchInput" type="search" value="${esc(featureUI.favSearch)}" placeholder="搜索收藏…"></label>
-        <select id="favCategorySelect">${categoryOptions}</select>
-      </div>
-      <div class="fav-batch-bar">
-        <label class="scope-chip" style="font-size:10.5px"><input type="checkbox" id="favSelectAll" ${allSelected ? 'checked' : ''}> 全选</label>
-        <span class="hint">已选 ${selectedCount} 项</span>
-        <span class="spacer"></span>
-        <button class="link-btn" type="button" data-fav-clear-selection>取消选择</button>
-      </div>
-      <div class="fav-list">${visible.length ? visible.map(favoriteRowHTML).join('') : `<div class="fav-empty">${icon('heart')}<strong>收藏夹是空的</strong><span>在画师或画师串卡片上点击心形即可收藏。</span></div>`}</div>
-      <div class="fav-batch-actions">
-        <button class="btn btn-ghost btn-sm" type="button" data-fav-batch="unfavorite" ${selectedCount ? '' : 'disabled'}>${icon('heart')} 取消收藏</button>
-        <button class="btn btn-ghost btn-sm" type="button" data-fav-batch="copy" ${selectedCount ? '' : 'disabled'}>${icon('copy')} 批量复制</button>
-        <button class="btn btn-soft btn-sm" type="button" data-fav-batch="random" ${selectedCount ? '' : 'disabled'}>${icon('dice')} 随机选中</button>
-        <button class="btn btn-soft btn-sm" type="button" data-fav-batch="add-string" ${selectedCount ? '' : 'disabled'}>${icon('plus')} 加入当前串</button>
-        <button class="btn btn-ghost btn-sm" type="button" data-fav-batch="lock" ${selectedCount ? '' : 'disabled'}>${icon('pin')} 锁定串</button>
-        <button class="btn btn-primary btn-sm" type="button" data-fav-batch="prompt" ${selectedCount ? '' : 'disabled'}>${icon('book')} 插入提示词</button>
-        <button class="btn btn-ghost btn-sm" type="button" data-action="open-string-import" data-import-mode="favorite">${icon('upload')} 导入画师串</button>
-        <button class="btn btn-ghost btn-sm" type="button" data-action="open-auto-categorize" data-auto-scope="favorites">${icon('folder')} 自动分类</button>
-      </div>
-      <div class="fav-foot">
-        <label class="scope-chip" style="font-size:10px"><input type="checkbox" id="favRandomCombine" ${featureUI.favRandomCombine ? 'checked' : ''}> 随机时组合选中项</label>
-        <button class="link-btn danger" type="button" data-fav-clear-all>清空收藏夹</button>
-      </div>
-    </aside>
-  `;
-}
-function openFavoritesDrawer() {
-  let drawer = $('#favoritesDrawer');
-  if (!drawer) {
-    drawer = document.createElement('div');
-    drawer.id = 'favoritesDrawer';
-    drawer.className = 'favorites-drawer';
-    document.body.appendChild(drawer);
-  }
-  drawer.classList.add('is-open');
-  renderFavoritesDrawer();
-}
-function closeFavoritesDrawer() {
-  $('#favoritesDrawer')?.classList.remove('is-open');
-}
-function selectedFavoriteEntries() {
-  return favoriteItems().filter(entry => featureUI.favSelection.has(entry.key));
-}
-function favoriteEntryItems(entries) {
-  const ordered = [...entries].sort((a, b) => {
-    if (a.kind === b.kind) return 0;
-    return a.kind === 'string' ? -1 : 1;
-  });
-  return normalizeStringItems(ordered.flatMap(entry => entry.kind === 'artist'
-    ? [{ tag: entry.item.tag, weight: null, weightLocked: false }]
-    : stringItems(entry.item)), '');
-}
-function batchCopyFavorites() {
-  const entries = selectedFavoriteEntries();
-  if (!entries.length) { toast('先选择收藏项', 'info'); return; }
-  const items = favoriteEntryItems(entries);
-  copyText(formatItemsForFormat(items, currentFormat()), `已按「${currentFormatName()}」复制 ${entries.length} 项`);
-}
-function batchUnfavorite() {
-  const entries = selectedFavoriteEntries();
-  if (!entries.length) { toast('先选择收藏项', 'info'); return; }
-  entries.forEach(entry => { entry.item.favorite = false; });
-  featureUI.favSelection.clear();
-  persist();
-  renderAll();
-  renderFavoritesDrawer();
-  toast(`已取消收藏 ${entries.length} 项`, 'success');
-}
-function batchAddFavoritesToString() {
-  const entries = selectedFavoriteEntries();
-  if (!entries.length) { toast('先选择收藏项', 'info'); return; }
-  const items = favoriteEntryItems(entries);
-  let target = state.strings.find(str => str.id === state.keptStringId && str.locked) ||
-    state.strings.find(str => str.locked);
-  if (!target) {
-    target = {
-      id: uid('s'), name: `收藏合并 ${formatTime()}`, content: '', items: [],
-      categories: [...new Set(entries.flatMap(entry => entry.item.categories || []))],
-      covers: [], coverIndex: 0, favorite: false, locked: false, createdAt: Date.now()
-    };
-    state.strings.push(target);
-  }
-  const existing = stringItems(target);
-  const merged = normalizeStringItems([...existing, ...items], '');
-  target.items = merged;
-  target.content = formatItemsForFormat(merged, currentFormat());
-  persist();
-  renderAll();
-  renderFavoritesDrawer();
-  toast(`已把 ${items.length} 个标签加入「${target.name}」`, 'success', 3400);
-}
-function batchLockFavorites() {
-  const entries = selectedFavoriteEntries().filter(entry => entry.kind === 'string');
-  if (!entries.length) { toast('选中的项目里没有画师串', 'info'); return; }
-  entries.forEach(entry => { entry.item.locked = true; });
-  state.keptStringId = entries[entries.length - 1].item.id;
-  persist();
-  renderAll();
-  renderFavoritesDrawer();
-  toast(`已锁定 ${entries.length} 条画师串，并保持最后一条`, 'success');
-}
-function batchInsertFavoritesPrompt() {
-  const entries = selectedFavoriteEntries();
-  if (!entries.length) { toast('先选择收藏项', 'info'); return; }
-  const stringEntries = entries.filter(entry => entry.kind === 'string');
-  const stringTagKeys = new Set(stringEntries.flatMap(entry => stringItems(entry.item)).map(item => tagKey(item.tag)));
-  for (const entry of stringEntries) {
-    promptInsertStringItems(stringItems(entry.item), { silent: true });
-  }
-  for (const entry of entries) {
-    if (entry.kind === 'artist' && !stringTagKeys.has(tagKey(entry.item.tag))) {
-      promptInsertArtist(entry.item.tag);
-    }
-  }
-  featureUI.favSelection.clear();
-  closeFavoritesDrawer();
-  ui.tab = 'prompt';
-  persist();
-  renderAll();
-  toast('已插入提示词版面', 'success');
-}
-function batchRandomFavorites() {
-  const entries = selectedFavoriteEntries();
-  if (!entries.length) { toast('先选择收藏项', 'info'); return; }
-  let items;
-  if (featureUI.favRandomCombine) {
-    items = favoriteEntryItems(entries).map(item => ({ ...item }));
-  } else {
-    const entry = entries[Math.floor(Math.random() * entries.length)];
-    items = entry.kind === 'artist'
-      ? [{ tag: entry.item.tag, weight: null, weightLocked: false }]
-      : stringItems(entry.item).map(item => ({ ...item }));
-  }
-  const config = state.settings.random.weights;
-  if (config.enabled && formatSupportsWeight()) {
-    const used = new Set();
-    const wholeWeight = config.target === 'whole' ? randomWeightValue(config.min, config.max, config.precision) : null;
-    const lockedFavoriteTags = new Set(
-      entries.filter(entry => entry.kind === 'string' && entry.item.locked)
-        .flatMap(entry => stringItems(entry.item))
-        .map(item => tagKey(item.tag))
-    );
-    items.forEach(item => {
-      if (lockedFavoriteTags.has(tagKey(item.tag))) return;
-      if (item.weightLocked && config.preserveLocked) return;
-      item.weight = wholeWeight ?? randomWeightValue(config.min, config.max, config.precision, config.allowDup ? null : used);
-      if (!config.allowDup) used.add(item.weight);
-    });
-  }
-  const content = formatItemsForFormat(items, currentFormat());
-  const body = `
-    <div class="format-badge" style="margin-bottom:8px">${esc(currentFormatName())}</div>
-    <div class="result-content" style="border:0;background:var(--surface-soft);padding:14px;border-radius:8px">${esc(content)}</div>
-    <div class="hint" style="margin-top:8px">${featureUI.favRandomCombine ? '已组合选中项' : '已从选中项中随机抽取一项'} · ${items.length} 个标签</div>
-  `;
-  const modal = openModal({
-    title: '收藏夹随机结果',
-    subtitle: '只从当前选中收藏项生成',
-    titleIcon: 'dice',
-    size: 'modal-sm',
-    body,
-    footer: `<button class="btn btn-ghost" type="button" data-modal-close="1">关闭</button>
-      <button class="btn btn-ghost" type="button" id="favResultPromptBtn">${icon('book')} 插入提示词</button>
-      <button class="btn btn-soft" type="button" id="favResultSaveBtn">${icon('plus')} 存为画师串</button>
-      <button class="btn btn-primary" type="button" id="favResultCopyBtn">${icon('copy')} 复制</button>`
-  });
-  if (!modal) return;
-  modal.querySelector('#favResultCopyBtn')?.addEventListener('click', () => copyText(content, '已复制随机结果'));
-  modal.querySelector('#favResultPromptBtn')?.addEventListener('click', () => {
-    promptInsertStringItems(items);
-    closeModal();
-    closeFavoritesDrawer();
-    ui.tab = 'prompt';
-    persist();
-    renderAll();
-  });
-  modal.querySelector('#favResultSaveBtn')?.addEventListener('click', () => {
-    state.strings.push({
-      id: uid('s'), name: `收藏随机 ${formatTime()}`,
-      content, items: normalizeStringItems(items, content),
-      categories: [...new Set(entries.flatMap(entry => entry.item.categories || []))],
-      covers: [], coverIndex: 0, favorite: true, locked: false, createdAt: Date.now()
-    });
-    persist();
-    renderAll();
-    closeModal();
-    toast('已收藏为新画师串', 'success');
-  });
-}
-function clearFavorites() {
-  const count = favoriteItems().length;
-  if (!count) { toast('收藏夹已经是空的', 'info'); return; }
-  showConfirm({
-    title: '清空收藏夹？',
-    text: `将取消收藏 ${count} 个画师 / 画师串。原始内容不会被删除。`,
-    confirmText: '清空收藏',
-    onConfirm: () => {
-      state.artists.forEach(artist => { artist.favorite = false; });
-      state.strings.forEach(str => { str.favorite = false; });
-      featureUI.favSelection.clear();
-      persist();
-      renderAll();
-      renderFavoritesDrawer();
-      toast('收藏夹已清空', 'success');
-    }
-  });
-}
-
-/* -------------------------
    Random result helpers
    ------------------------- */
 function randomResultItems(result) {
@@ -578,7 +297,6 @@ function favoriteRandomResult(index) {
     name: `随机串 ${formatTime()}`,
     content: formatItemsForFormat(items, currentFormat()),
     items,
-    categories: (state.settings.random.scope || []).filter(id => id !== '__uncat__' && getCategory(id)),
     covers: [], coverIndex: 0, favorite: true, locked: false, createdAt: Date.now()
   });
   persist();
@@ -627,66 +345,6 @@ function onFeatureClick(event) {
     insertRandomResultPrompt(Number(actionEl.dataset.index));
     return;
   }
-  if (target.closest('[data-fav-close]')) { closeFavoritesDrawer(); return; }
-  if (target.closest('[data-fav-clear-selection]')) { featureUI.favSelection.clear(); syncFavoriteSelectionUI(); return; }
-  if (target.closest('[data-fav-clear-all]')) { clearFavorites(); return; }
-  const select = target.closest('[data-fav-select]');
-  if (select) {
-    const key = select.dataset.favSelect;
-    if (select.checked) featureUI.favSelection.add(key); else featureUI.favSelection.delete(key);
-    syncFavoriteSelectionUI();
-    return;
-  }
-  const openBtn = target.closest('[data-fav-open]');
-  if (openBtn) {
-    const key = openBtn.dataset.favOpen;
-    const entry = favoriteItems().find(item => item.key === key);
-    closeFavoritesDrawer();
-    if (!entry) return;
-    if (entry.kind === 'artist') openArtistDetail(entry.item.id);
-    else openStringEditor(entry.item.id);
-    return;
-  }
-  const unfav = target.closest('[data-fav-unfavorite]');
-  if (unfav) {
-    const key = unfav.dataset.favUnfavorite;
-    const entry = favoriteItems().find(item => item.key === key);
-    if (entry) {
-      entry.item.favorite = false;
-      featureUI.favSelection.delete(key);
-      persist();
-      renderAll();
-      renderFavoritesDrawer();
-    }
-    return;
-  }
-  const batch = target.closest('[data-fav-batch]');
-  if (batch) {
-    const kind = batch.dataset.favBatch;
-    if (kind === 'copy') batchCopyFavorites();
-    else if (kind === 'unfavorite') batchUnfavorite();
-    else if (kind === 'random') batchRandomFavorites();
-    else if (kind === 'add-string') batchAddFavoritesToString();
-    else if (kind === 'lock') batchLockFavorites();
-    else if (kind === 'prompt') batchInsertFavoritesPrompt();
-    return;
-  }
-  if (target.closest('#favSelectAll')) {
-    const visible = favoriteVisibleItems();
-    const allSelected = visible.every(entry => featureUI.favSelection.has(entry.key));
-    if (allSelected) visible.forEach(entry => featureUI.favSelection.delete(entry.key));
-    else visible.forEach(entry => featureUI.favSelection.add(entry.key));
-    syncFavoriteSelectionUI();
-    return;
-  }
-}
-
-function onFeatureInput(event) {
-  if (event.target.id === 'favSearchInput') {
-    featureUI.favSearch = event.target.value;
-    refreshFavoritesListOnly();
-    return;
-  }
 }
 
 function onFeatureChange(event) {
@@ -731,68 +389,10 @@ function onFeatureChange(event) {
       return;
     }
   }
-  if (target.id === 'favCategorySelect') {
-    featureUI.favCategory = target.value;
-    renderFavoritesDrawer();
-    return;
-  }
-  if (target.id === 'favRandomCombine') {
-    featureUI.favRandomCombine = !!target.checked;
-    return;
-  }
 }
 
 document.addEventListener('click', onFeatureClick);
-document.addEventListener('input', onFeatureInput);
 document.addEventListener('change', onFeatureChange);
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && $('#favoritesDrawer')?.classList.contains('is-open')) {
-    closeFavoritesDrawer();
-  }
-});
-
-function refreshFavoritesListOnly() {
-  const drawer = $('#favoritesDrawer');
-  if (!drawer) return;
-  const valid = new Set(favoriteItems().map(entry => entry.key));
-  for (const key of [...featureUI.favSelection]) {
-    if (!valid.has(key)) featureUI.favSelection.delete(key);
-  }
-  const visible = favoriteVisibleItems();
-  const list = drawer.querySelector('.fav-list');
-  if (list) list.innerHTML = visible.length
-    ? visible.map(favoriteRowHTML).join('')
-    : `<div class="fav-empty">${icon('heart')}<strong>收藏夹是空的</strong><span>在画师或画师串卡片上点击心形即可收藏。</span></div>`;
-  const allSelected = visible.length > 0 && visible.every(entry => featureUI.favSelection.has(entry.key));
-  const selectAll = drawer.querySelector('#favSelectAll');
-  if (selectAll) selectAll.checked = allSelected;
-  const hint = drawer.querySelector('.fav-batch-bar .hint');
-  if (hint) hint.textContent = `已选 ${featureUI.favSelection.size} 项`;
-  drawer.querySelectorAll('[data-fav-batch]').forEach(button => {
-    button.disabled = featureUI.favSelection.size === 0;
-  });
-}
-
-function syncFavoriteSelectionUI() {
-  const drawer = $('#favoritesDrawer');
-  if (!drawer) return;
-  drawer.querySelectorAll('.fav-row[data-fav-key]').forEach(row => {
-    const key = row.dataset.favKey;
-    const selected = featureUI.favSelection.has(key);
-    row.classList.toggle('is-selected', selected);
-    const checkbox = row.querySelector('[data-fav-select]');
-    if (checkbox) checkbox.checked = selected;
-  });
-  const visible = favoriteVisibleItems();
-  const allSelected = visible.length > 0 && visible.every(entry => featureUI.favSelection.has(entry.key));
-  const selectAll = drawer.querySelector('#favSelectAll');
-  if (selectAll) selectAll.checked = allSelected;
-  const hint = drawer.querySelector('.fav-batch-bar .hint');
-  if (hint) hint.textContent = `已选 ${featureUI.favSelection.size} 项`;
-  drawer.querySelectorAll('[data-fav-batch]').forEach(button => {
-    button.disabled = featureUI.favSelection.size === 0;
-  });
-}
 
 /* =========================================================
    Artist folders (replaces the mixed favorites drawer)
@@ -817,9 +417,6 @@ function selectedFolder() {
 
 function openFavoritesDrawer() {
   openFolderManager();
-}
-function closeFavoritesDrawer() {
-  closeModal();
 }
 
 function openFolderManager() {
