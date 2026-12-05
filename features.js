@@ -12,7 +12,7 @@ const featureUI = {
 
 function updateTopChrome() {
   const nameEl = $('#topFormatName');
-  if (nameEl) nameEl.textContent = currentFormatName().replace(/^格式\s*[A-C]\s*·\s*/, '');
+  if (nameEl) nameEl.textContent = currentFormatName();
 }
 
 /* -------------------------
@@ -25,20 +25,12 @@ function formatSampleItems() {
     { tag: 'ciloranko', weight: 1 }
   ];
 }
-function formatManagerCard(format, selected) {
-  const supports = formatSupportsWeight(format);
-  return `<div class="format-card ${selected ? 'is-current' : ''}" data-format-card="${esc(format.id)}">
+function formatManagerCard(format) {
+  return `<div class="format-card is-current" data-format-card="${esc(format.id)}">
     <div class="format-card-head">
-      <label class="scope-chip ${selected ? 'on' : ''}" style="font-size:11px">
-        <input type="radio" name="formatCurrent" value="${esc(format.id)}" ${selected ? 'checked' : ''}> 当前使用
-      </label>
-      <span class="format-card-id">${esc(format.id)}</span>
+      <span class="format-card-id">${esc(format.name)}</span>
     </div>
     <div class="form-grid">
-      <div class="field">
-        <label>格式名称</label>
-        <input type="text" data-format-field="name" data-format-id="${esc(format.id)}" value="${esc(format.name)}" maxlength="60">
-      </div>
       <div class="field">
         <label>小数精度</label>
         <select data-format-field="precision" data-format-id="${esc(format.id)}">
@@ -50,30 +42,30 @@ function formatManagerCard(format, selected) {
     <div class="field">
       <label>单项模板</label>
       <input type="text" data-format-field="item" data-format-id="${esc(format.id)}" value="${esc(format.item)}" placeholder="{weight}::{artist_prefix}{tag_underscore}::">
-      <div class="hint">可用占位符：<code>{tag}</code>、<code>{tag_underscore}</code>、<code>{artist_prefix}</code>、<code>{weight}</code>、<code>{index}</code>。模板含 <code>{weight}</code> 时才输出权重。</div>
+      <div class="hint">可用占位符：<code>{tag}</code>、<code>{tag_underscore}</code>、<code>{artist_prefix}</code>、<code>{weight}</code>、<code>{index}</code>。模板必须同时包含 <code>{weight}</code> 与 <code>{tag}</code> / <code>{tag_underscore}</code>。</div>
     </div>
     <div class="field">
       <label>分隔符</label>
       <input type="text" data-format-field="separator" data-format-id="${esc(format.id)}" value="${esc(format.separator)}" placeholder=", 或 \n">
-      <div class="hint">换行写 <code>\\n</code>。格式 A 用逗号，格式 B 用换行。</div>
+      <div class="hint">换行写 <code>\\n</code>。</div>
     </div>
     <div class="format-preview">
       <span>预览</span>
       <code data-format-preview="${esc(format.id)}">${esc(formatItemsForFormat(formatSampleItems(), format))}</code>
     </div>
-    <div class="hint">${supports ? '支持权重输出' : '不输出权重'} · 当前共 ${formatSampleItems().length} 个示例标签</div>
+    <div class="hint">权重格式 · 预览共 ${formatSampleItems().length} 个示例标签</div>
   </div>`;
 }
 function openFormatManager() {
   const body = `
-    <div class="notice" style="margin-bottom:12px">${icon('info')}<span>画师串内部统一保存为「标签 + 权重」结构。这里修改三种输出模板；随机、复制、插入与最终提示词都会严格使用当前格式。</span></div>
+    <div class="notice" style="margin-bottom:12px">${icon('info')}<span>画师串内部统一保存为「标签 + 权重」结构，输出只保留权重格式。这里可以调整权重模板、分隔符与小数精度；随机、复制、插入与最终提示词都会严格使用这套设置。</span></div>
     <div class="format-list">
-      ${state.formats.map(format => formatManagerCard(format, format.id === state.currentFormatId)).join('')}
+      ${state.formats.map(format => formatManagerCard(format)).join('')}
     </div>
   `;
   const modal = openModal({
-    title: '画师串格式管理',
-    subtitle: '三种格式可编辑，选择当前输出格式',
+    title: '画师串输出格式',
+    subtitle: '权重模板、分隔符与小数精度',
     titleIcon: 'sliders',
     size: 'modal-md',
     body,
@@ -83,11 +75,10 @@ function openFormatManager() {
   if (!modal) return;
 
   const readFormats = () => state.formats.map(format => {
-    const name = modal.querySelector(`[data-format-id="${format.id}"][data-format-field="name"]`)?.value || format.name;
     const item = modal.querySelector(`[data-format-id="${format.id}"][data-format-field="item"]`)?.value || format.item;
     const separator = modal.querySelector(`[data-format-id="${format.id}"][data-format-field="separator"]`)?.value ?? format.separator;
     const precision = Number(modal.querySelector(`[data-format-id="${format.id}"][data-format-field="precision"]`)?.value) === 1 ? 1 : 2;
-    return { ...format, name: name.trim() || format.name, item: item.trim() || format.item, separator, precision };
+    return { ...format, item: item.trim() || format.item, separator, precision };
   });
   const updatePreviews = () => {
     for (const format of readFormats()) {
@@ -103,14 +94,14 @@ function openFormatManager() {
   });
   modal.querySelector('#saveFormatsBtn')?.addEventListener('click', () => {
     const formats = readFormats();
-    const invalid = formats.find(format => !format.item.includes('{tag}'));
+    const invalid = formats.find(format =>
+      !format.item.includes('{weight}') || (!format.item.includes('{tag}') && !format.item.includes('{tag_underscore}')));
     if (invalid) {
-      toast(`格式「${invalid.name}」的单项模板必须包含 {tag}`, 'error', 4200);
+      toast('单项模板必须同时包含 {weight} 与 {tag}（或 {tag_underscore}）', 'error', 4200);
       return;
     }
-    const selected = modal.querySelector('input[name="formatCurrent"]:checked')?.value;
     state.formats = formats;
-    state.currentFormatId = formats.some(format => format.id === selected) ? selected : state.currentFormatId;
+    state.currentFormatId = formats[0].id;
     state.strings.forEach(str => { str.content = stringOutput(str, state.currentFormatId); });
     if (state.promptDraft && state.promptDraft.string) {
       const parts = parseStringItemsText(state.promptDraft.string);
@@ -120,7 +111,7 @@ function openFormatManager() {
     persist();
     closeModal();
     renderAll();
-    toast(`输出格式已切换到「${currentFormatName()}」`, 'success', 3000);
+    toast('输出格式已保存', 'success', 3000);
   });
 }
 
@@ -136,9 +127,8 @@ function openStringWeights(id) {
     return;
   }
   let draftItems = baseItems.map(item => ({ ...item }));
-  const supports = formatSupportsWeight();
   const body = `
-    <div class="notice ${supports ? '' : 'warn'}" style="margin-bottom:12px">${icon('info')}<span>当前格式「${esc(currentFormatName())}」${supports ? '会输出权重。' : '不输出权重；权重仍会保存，切换到含 {weight} 的格式即可显示。'}</span></div>
+    <div class="notice" style="margin-bottom:12px">${icon('info')}<span>输出格式「${esc(currentFormatName())}」会带上权重。</span></div>
     <div class="weight-editor-layout">
       <div class="field">
         <label>整串权重文本（可粘贴带权重文本后解析）</label>

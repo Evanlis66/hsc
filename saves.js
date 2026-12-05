@@ -182,7 +182,6 @@ function openSaveEditor(record = null, fromCurrent = false) {
       <div class="field"><label>标题</label><input id="saveTitle" type="text" maxlength="80" value="${esc(source.title)}"></div>
       <div class="field"><label>标签（逗号分隔）</label><input id="saveTags" type="text" maxlength="160" value="${esc(source.tags)}"></div>
     </div>
-    <div class="field"><label>格式</label><select id="saveFormat">${state.formats.map(format => `<option value="${esc(format.id)}" ${format.id === source.formatId ? 'selected' : ''}>${esc(format.name)}</option>`).join('')}</select></div>
     <div class="field"><label>画师串</label><textarea id="saveString" class="import-textarea">${esc(source.string)}</textarea></div>
     <div class="field"><label>普通提示词</label><textarea id="saveNormal" class="import-textarea">${esc(source.normal)}</textarea></div>
     <div class="field"><label>画质提示词</label><textarea id="saveQuality" class="import-textarea">${esc(source.quality)}</textarea></div>
@@ -229,7 +228,7 @@ function openSaveEditor(record = null, fromCurrent = false) {
       normal: modal.querySelector('#saveNormal')?.value || '',
       string: modal.querySelector('#saveString')?.value || '',
       quality: modal.querySelector('#saveQuality')?.value || '',
-      formatId: modal.querySelector('#saveFormat')?.value || state.currentFormatId,
+      formatId: state.currentFormatId,
       note: modal.querySelector('#saveNote')?.value || '',
       tags: modal.querySelector('#saveTags')?.value || '',
       categories,
@@ -254,7 +253,6 @@ function loadSaveRecord(id) {
   draft.string = record.string || '';
   draft.normal = record.normal || '';
   draft.quality = record.quality || '';
-  if (state.formats.some(format => format.id === record.formatId)) state.currentFormatId = record.formatId;
   schedulePromptPersist(true);
   ui.tab = 'prompt';
   renderAll();

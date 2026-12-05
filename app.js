@@ -527,7 +527,7 @@ function randomContentHTML() {
 
         <div class="setting-block">
           <div class="setting-row">
-            <div class="setting-row-copy"><strong>随机权重</strong><small>当前格式：${esc(currentFormatName())}${formatSupportsWeight() ? '' : '（此格式不输出权重）'}</small></div>
+            <div class="setting-row-copy"><strong>随机权重</strong><small>当前格式：${esc(currentFormatName())}</small></div>
             <label class="switch"><input type="checkbox" data-random-weight="enabled" ${weights.enabled ? 'checked' : ''}><span class="switch-track"></span></label>
           </div>
           ${weights.enabled ? `
@@ -611,7 +611,6 @@ function randomResultsHTML() {
 
 function buildWeightedResultItems(locked, picked, settings) {
   const config = settings.weights;
-  const supports = formatSupportsWeight();
   const lockedItems = locked.flatMap(str => stringItems(str).map(item => ({
     ...item,
     weightLocked: true
@@ -622,7 +621,7 @@ function buildWeightedResultItems(locked, picked, settings) {
     weightLocked: false
   }));
   const items = [...lockedItems, ...pickedItems];
-  if (config.enabled && supports) {
+  if (config.enabled) {
     if (config.target === 'whole') {
       const weight = randomWeightValue(config.min, config.max, config.precision);
       for (const item of items) {
@@ -639,7 +638,7 @@ function buildWeightedResultItems(locked, picked, settings) {
       }
     }
   }
-  return { items, supportsWeight: supports };
+  return { items };
 }
 
 function pickRandomArtists(pool, per, settings, excludedKeys) {
@@ -695,9 +694,6 @@ function generateRandom() {
   if (!pool.length && !locked.length) {
     toast('当前范围内没有画师，请先添加画师或调整文件夹范围', 'error');
     return;
-  }
-  if (settings.weights.enabled && !formatSupportsWeight()) {
-    toast(`当前格式「${currentFormatName()}」不输出权重，本次随机不会包含权重；可切换格式 C 或自定义带 {weight} 的模板`, 'info', 5200);
   }
   const count = clamp(settings.count, 1, 8);
   const per = clamp(settings.per, 1, 6);

@@ -186,9 +186,7 @@ function downloadFile(content, filename, type = 'application/json') {
    ------------------------- */
 function defaultFormats() {
   return [
-    { id: 'comma', name: '格式 A · 逗号标签', item: '{tag}', separator: ', ', precision: 2, builtin: true },
-    { id: 'newline', name: '格式 B · 换行标签', item: '{tag}', separator: '\\n', precision: 2, builtin: true },
-    { id: 'nai_weight', name: '格式 C · NAI 权重', item: '{weight}::{artist_prefix}{tag_underscore}::', separator: ', ', precision: 2, builtin: true }
+    { id: 'nai_weight', name: 'NAI 权重', item: '{weight}::{artist_prefix}{tag_underscore}::', separator: ', ', precision: 2, builtin: true }
   ];
 }
 function defaultPromptDraft() {
@@ -212,7 +210,7 @@ function defaultState() {
     folders: [],
     keptStringId: null,
     formats: defaultFormats(),
-    currentFormatId: 'comma',
+    currentFormatId: 'nai_weight',
     settings: {
       sortArtists: 'recent',
       sortStrings: 'recent',
@@ -374,18 +372,18 @@ function normalizeState(data) {
     const saved = savedFormats.find(format => format && format.id === def.id);
     if (!saved) return { ...def };
     let item = String(saved.item || def.item).slice(0, 140);
-    if (def.id === 'nai_weight' && item === '{weight}::{tag}::') item = def.item;
+    if (item === '{weight}::{tag}::') item = def.item;
+    const usable = (item.includes('{tag}') || item.includes('{tag_underscore}')) && item.includes('{weight}');
     return {
       id: def.id,
-      name: String(saved.name || def.name).slice(0, 60),
-      item: item.includes('{tag}') || item.includes('{tag_underscore}') ? item : def.item,
+      name: def.name,
+      item: usable ? item : def.item,
       separator: String(saved.separator ?? def.separator).slice(0, 40),
       precision: Number(saved.precision) === 1 ? 1 : 2,
       builtin: true
     };
   });
-  next.currentFormatId = next.formats.some(format => format.id === data.currentFormatId)
-    ? data.currentFormatId : 'comma';
+  next.currentFormatId = next.formats[0].id;
 
   /* 旧版「分类」数据只在这里读一次，用于迁移成画师文件夹 */
   const legacyCategories = Array.isArray(data.categories)
@@ -409,6 +407,8 @@ function normalizeState(data) {
   next.strings = (Array.isArray(data.strings) ? data.strings : [])
     .map(s => normalizeString(s, currentFormat))
     .filter(Boolean);
+  /* 只保留权重格式：已有画师串统一按当前格式重新输出 */
+  next.strings.forEach(str => { str.content = formatItemsForFormat(str.items, currentFormat); });
   const artistIds = new Set(next.artists.map(artist => artist.id));
   next.folders = (Array.isArray(data.folders) ? data.folders : [])
     .filter(folder => folder && folder.id && folder.name)
@@ -492,6 +492,9 @@ function normalizeState(data) {
   next.settings.danbooruProxy = String(next.settings.danbooruProxy || '').trim();
 
   next.promptDraft = normalizePromptDraft(data.promptDraft);
+  if (next.promptDraft.string.trim()) {
+    next.promptDraft.string = formatItemsForFormat(parseStringItemsText(next.promptDraft.string), currentFormat);
+  }
   next.promptTemplates = (Array.isArray(data.promptTemplates) ? data.promptTemplates : [])
     .filter(tpl => tpl && typeof tpl === 'object')
     .map(tpl => ({
@@ -1382,9 +1385,6 @@ function currentFormat() {
 function currentFormatName() {
   return currentFormat()?.name || '格式';
 }
-function formatSupportsWeight(format = currentFormat()) {
-  return /\{weight\}/.test(String(format?.item || ''));
-}
 function formatWeightValue(weight, precision = 2) {
   const raw = weight === null || weight === undefined || weight === '' ? 1 : Number(weight);
   const value = Number.isFinite(raw) ? raw : 1;
@@ -1482,18 +1482,6 @@ function syncStringItems(str) {
   str.items = stringItems(str);
   str.content = stringOutput(str);
   return str.items;
-}
-function setCurrentFormat(formatId) {
-  if (!state.formats.some(format => format.id === formatId)) return;
-  state.currentFormatId = formatId;
-  state.strings.forEach(str => { str.content = stringOutput(str, formatId); });
-  if (state.promptDraft && state.promptDraft.string) {
-    const draftItems = parseStringItemsText(state.promptDraft.string);
-    state.promptDraft.string = formatItemsForFormat(draftItems, getFormatById(formatId));
-    state.promptDraft.updatedAt = Date.now();
-  }
-  persist();
-  renderAll();
 }
 function parseWeightInput(raw) {
   const value = Number.parseFloat(String(raw).trim());

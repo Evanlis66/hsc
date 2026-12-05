@@ -274,8 +274,9 @@ function importPreviewHTML(blocks, analyses, format = currentFormat()) {
       <div class="analysis-tag-list">${analysis.items.map(item => `<span class="analysis-tag">${item.artistPrefix ? '<em>artist:</em>' : ''}${esc(item.tag)}${Number.isFinite(Number(item.weight)) ? `<em>${formatWeightValue(item.weight)}</em>` : ''}</span>`).join('') || '<span class="hint">无画师项</span>'}</div>
       ${analysis.normal ? `<div class="hint">普通提示词：${esc(analysis.normal)}</div>` : ''}
       ${analysis.suspicious.length ? `<div class="hint" style="color:var(--text-soft)">可疑：${esc(analysis.suspicious.join('；'))}</div>` : ''}
-      <div class="format-conversion" style="margin-top:6px">${state.formats.map(fmt => `<div class="format-conversion-row ${fmt.id === format.id ? 'is-current' : ''}"><span>${esc(fmt.name)}</span><code>${esc(formatItemsForFormat(analysis.items, fmt))}</code></div>`).join('')}
-        ${analysis.normal ? `<div class="format-conversion-row"><span>含普通提示词（${esc(format.name)}）</span><code>${esc(formatItemsForFormat([...analysis.items, ...plainNormalItems(analysis.normal)], format))}</code></div>` : ''}
+      <div class="format-conversion" style="margin-top:6px">
+        <div class="format-conversion-row is-current"><span>${esc(format.name)}</span><code>${esc(formatItemsForFormat(analysis.items, format))}</code></div>
+        ${analysis.normal ? `<div class="format-conversion-row"><span>含普通提示词</span><code>${esc(formatItemsForFormat([...analysis.items, ...plainNormalItems(analysis.normal)], format))}</code></div>` : ''}
       </div>
     </div>`;
   }).join('');
@@ -290,7 +291,6 @@ function openStringImportModal(mode = 'library') {
     <div class="template-toolbar import-toolbar">
       <button class="btn btn-ghost btn-sm" type="button" id="importReadClipboard">${icon('copy')} 读剪贴板</button>
       <label class="btn btn-ghost btn-sm">${icon('upload')} 上传文件<input id="importStringFile" type="file" accept=".txt,.json,.csv,text/plain" hidden></label>
-      <label class="mini-field import-format-field">目标格式<select id="importTargetFormat">${state.formats.map(format => `<option value="${esc(format.id)}" ${format.id === state.currentFormatId ? 'selected' : ''}>${esc(format.name)}</option>`).join('')}</select></label>
     </div>
     <div class="template-toolbar import-toolbar import-toolbar-sub">
       <label class="mini-field">解析方式<select id="importParseMode"><option value="local">本地规则</option><option value="ai">AI 智能解析</option></select></label>
@@ -316,7 +316,6 @@ function openStringImportModal(mode = 'library') {
   let analyses = [];
   const textarea = modal.querySelector('#importStringText');
   const preview = modal.querySelector('#importStringPreview');
-  const targetFormat = modal.querySelector('#importTargetFormat');
   const parseMode = modal.querySelector('#importParseMode');
   const readFile = file => {
     if (!file) return;
@@ -340,7 +339,7 @@ function openStringImportModal(mode = 'library') {
     } else {
       analyses = blocks.map(block => analyzeStringLocal(block.text));
     }
-    preview.innerHTML = importPreviewHTML(blocks, analyses, getFormatById(targetFormat.value));
+    preview.innerHTML = importPreviewHTML(blocks, analyses);
   };
   modal.querySelector('#importParseBtn')?.addEventListener('click', parseAll);
   modal.querySelector('#importSplitMode')?.addEventListener('change', parseAll);
@@ -355,9 +354,6 @@ function openStringImportModal(mode = 'library') {
   modal.querySelector('#importStringFile')?.addEventListener('change', event => {
     readFile(event.target.files?.[0]);
     event.target.value = '';
-  });
-  targetFormat?.addEventListener('change', () => {
-    if (analyses.length) preview.innerHTML = importPreviewHTML(blocks, analyses);
   });
   modal.querySelector('#importAddArtistsBtn')?.addEventListener('click', () => {
     if (!analyses.length) { toast('请先解析', 'info'); return; }
@@ -381,7 +377,7 @@ function openStringImportModal(mode = 'library') {
     if (!analyses.length) { toast('请先解析', 'info'); return; }
     let added = 0;
     let addedArtists = 0;
-    const format = getFormatById(targetFormat.value);
+    const format = currentFormat();
     for (let i = 0; i < blocks.length; i++) {
       const analysis = analyses[i];
       const items = normalizeStringItems([...analysis.items, ...plainNormalItems(analysis.normal)], '');
@@ -414,10 +410,8 @@ function openStringImportModal(mode = 'library') {
     if (!analyses.length) { toast('请先解析', 'info'); return; }
     const allItems = normalizeStringItems(analyses.flatMap(analysis => analysis.items), '');
     const normal = analyses.map(analysis => analysis.normal).filter(Boolean).join(', ');
-    const format = getFormatById(targetFormat.value);
     pushPromptUndo();
-    state.currentFormatId = format.id;
-    promptDraft().string = formatItemsForFormat(allItems, format);
+    promptDraft().string = formatItemsForFormat(allItems, currentFormat());
     if (normal) promptInsertNormal(normal);
     persist();
     closeModal();

@@ -111,14 +111,10 @@ function promptModuleCardHTML(id, index, order) {
 function renderPromptView() {
   const draft = promptDraft();
   const order = promptModuleOrder();
-  const formatOptions = state.formats.map(format =>
-    `<option value="${esc(format.id)}" ${format.id === state.currentFormatId ? 'selected' : ''}>${esc(format.name)}</option>`
-  ).join('');
   return `
     <div class="prompt-layout">
       <section class="panel prompt-composer">
         <div class="prompt-toolbar">
-          <label class="mini-field prompt-format-select">输出格式<select id="promptFormatSelect">${formatOptions}</select></label>
           <span class="spacer"></span>
           <button class="btn btn-ghost btn-sm" type="button" data-prompt-action="undo">${icon('refresh')} 撤销</button>
           <button class="btn btn-ghost btn-sm" type="button" data-prompt-action="redo">${icon('refresh')} 重做</button>
@@ -191,8 +187,7 @@ function promptInsertStringItems(items, options = {}) {
   schedulePromptPersist();
   if (ui.tab === 'prompt') renderContent();
   if (!options.silent) {
-    const weightCount = merged.filter(item => Number.isFinite(Number(item.weight))).length;
-    toast(`已插入 ${merged.length} 个标签${weightCount && !formatSupportsWeight() ? '；当前格式不输出权重' : ''}`, 'success', 3200);
+    toast(`已插入 ${merged.length} 个标签`, 'success', 3200);
   }
 }
 function promptInsertNormal(text) {
@@ -542,10 +537,6 @@ function onPromptInput(event) {
 }
 function onPromptChange(event) {
   const target = event.target;
-  if (target.id === 'promptFormatSelect') {
-    setCurrentFormat(target.value);
-    return;
-  }
   const enable = target.closest('[data-prompt-enable]')?.dataset.promptEnable;
   if (enable) {
     pushPromptUndo();

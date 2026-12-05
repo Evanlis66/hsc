@@ -53,9 +53,7 @@ function openStringEditor(id, preset = {}) {
       <div class="preview-code" id="previewCode"></div>
     </div>
 
-    <div class="format-conversion" id="formatConversion"></div>
-
-    <div class="notice" style="margin-top:14px">${icon('info')}<span>画师串内部保存为画师数组与权重；当前输出格式为「${esc(currentFormatName())}」。需要调整模板可到顶部格式管理或提示词版面修改。</span></div>
+    <div class="notice" style="margin-top:14px">${icon('info')}<span>画师串内部保存为画师数组与权重；当前输出格式为「${esc(currentFormatName())}」。需要调整模板可到顶部格式设置里修改。</span></div>
   `;
 
   const modal = openModal({
@@ -105,15 +103,6 @@ function openStringEditor(id, preset = {}) {
     }
     const content = formatItemsForFormat(items, currentFormat());
     previewEl.textContent = content;
-    const conversion = modal.querySelector('#formatConversion');
-    if (conversion) {
-      conversion.innerHTML = state.formats.map(format => `
-        <div class="format-conversion-row ${format.id === state.currentFormatId ? 'is-current' : ''}">
-          <span>${esc(format.name)}</span>
-          <code>${esc(formatItemsForFormat(items, format))}</code>
-        </div>
-      `).join('');
-    }
     if (tagCountInline) tagCountInline.textContent = items.length;
   };
 
